@@ -1,7 +1,7 @@
 import { defineMessages } from "../../message";
 
 export const messages = defineMessages("app", {
-  "app.loading": "Loading OpenBot",
+  "app.loading": "Loading AS Bot",
   "app.leftPanel.resize": "Resize left sidebar",
   "app.host.thisMac": "This Mac",
   "app.host.thisComputer": "This computer",

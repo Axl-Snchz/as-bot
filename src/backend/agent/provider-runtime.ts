@@ -59,6 +59,7 @@ import {
   unsupportedKernelReason,
 } from "./../agent-client";
 import { CodexAppServerClient } from "./../app-server-client";
+import { readAsBotCopilotUsageFor } from "../as-bot-copilot-usage"; // AS Bot fork
 import {
   type AgentCliInfo,
   type BundledProviderExecutables,
@@ -1234,6 +1235,12 @@ export class ProviderRuntime implements ProviderPort {
             usage = normalizeAccountUsage(
               yield* readKimiUsage(isPythonKimiCli(cli), env).pipe(toProviderOperationFailed, deadline),
             );
+          } else if (provider === "copilot") {
+            // AS Bot fork: see as-bot-copilot-usage.ts
+            const cli = this.#cli.get(provider);
+            if (!cli) return null;
+            const read = readAsBotCopilotUsageFor(cli, this.#credentials.agentEnvironment?.());
+            usage = normalizeAccountUsage(yield* read.pipe(toProviderOperationFailed, deadline));
           } else {
             if (!agentProviderDescriptor(provider).reportsUsage) return null;
             const codexType = provider === "codex" ? this.#accounts.get(provider)?.type : undefined;

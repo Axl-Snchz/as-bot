@@ -192,7 +192,7 @@ function usageRow(
     tone: usageTone(remainingPercent),
     windows,
     ringWindows,
-    reportsUsage: agentProviderDescriptor(provider).reportsUsage,
+    reportsUsage: provider === "copilot" || agentProviderDescriptor(provider).reportsUsage, // AS Bot fork: Copilot quota
     sharedQuotaWith: limit?.sharedQuotaWith ?? null,
     readFailed: limit?.readFailed === true && windows.length === 0,
     verifyAccount: limit?.readFailedReason === "accountVerification" && windows.length === 0,
