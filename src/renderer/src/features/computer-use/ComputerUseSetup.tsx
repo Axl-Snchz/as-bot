@@ -28,35 +28,27 @@ import {
 import { useText } from "@openbot/ui/text";
 import { createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 import { desktopAnalytics } from "../../analytics";
+import { idleRestartTarget } from "../updates/updates-port";
 import { computerUsePort } from "./computer-use-port";
 
 export interface ComputerUseSetupProps {
-  /**
-   * Which of the two shapes to draw: the settings panel, or the compact card of the setup flow.
-   *
-   * There is no platform here. What one desktop asks for and another does not is the driver's own
-   * answer - the list of permissions, and the status - never a table this component keeps.
-   */
   variant: "settings" | "compact";
 }
 
-/**
- * How each grant is described. Which of them apply is the driver's answer, never this table: only
- * macOS puts a permission between OpenBot and the desktop, and a row shown elsewhere would name a
- * setting the user cannot find.
- */
 const PERMISSION_DETAILS: Record<
   MacPermissionId,
-  { title: AppTextKey; description: AppTextKey; icon: typeof Monitor }
+  { title: AppTextKey; description: AppTextKey; stillMissing: AppTextKey; icon: typeof Monitor }
 > = {
   "screen-recording": {
     title: "computerUse.permission.screenRecording.title",
     description: "computerUse.permission.screenRecording.description",
+    stillMissing: "computerUse.permission.screenRecording.stillMissing",
     icon: Monitor,
   },
   accessibility: {
     title: "computerUse.permission.accessibility.title",
     description: "computerUse.permission.accessibility.description",
+    stillMissing: "computerUse.permission.accessibility.stillMissing",
     icon: MousePointer2,
   },
 };
@@ -66,7 +58,11 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
   const [state, setState] = createSignal<ComputerUseState | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [busyPermission, setBusyPermission] = createSignal<MacPermissionId | null>(null);
+  const [restarting, setRestarting] = createSignal(false);
+  const [restartError, setRestartError] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
+  const [grantAttempts, setGrantAttempts] = createSignal<ReadonlySet<MacPermissionId>>(new Set());
+  const [stillMissing, setStillMissing] = createSignal<ReadonlySet<MacPermissionId>>(new Set());
   let disposed = false;
 
   const permissions = () => state()?.permissions ?? [];
@@ -77,7 +73,9 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
     setError(null);
     try {
       const next = await computerUsePort().computerUse.getState();
-      if (!disposed) setState(next);
+      if (disposed) return;
+      setState(next);
+      markStillMissing(next);
     } catch (cause) {
       if (!disposed) setError(errorMessage(cause, t("computerUse.error.check")));
     } finally {
@@ -85,8 +83,20 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
     }
   }
 
+  function markStillMissing(next: ComputerUseState): void {
+    const attempts = grantAttempts();
+    const missing =
+      next.status === "permissions-required"
+        ? next.permissions.filter((permission) => !permission.granted && attempts.has(permission.id))
+        : [];
+    setStillMissing(new Set(missing.map((permission) => permission.id)));
+  }
+
   async function openPermission(permission: MacPermissionId): Promise<void> {
     if (busyPermission()) return;
+    if (!permissions().some((entry) => entry.id === permission && entry.granted)) {
+      setGrantAttempts((attempts) => new Set(attempts).add(permission));
+    }
     setBusyPermission(permission);
     setError(null);
     desktopAnalytics.track("computer_use_action", { action: "permission_opened", permission });
@@ -100,9 +110,20 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
     }
   }
 
-  // A grant is given in System Settings, outside this window, and the driver reports only what it
-  // sees when it is asked. Coming back to OpenBot is the moment the answer may have changed, so the
-  // panel asks again rather than keeping a row that is granted already.
+  async function restart(): Promise<void> {
+    if (restarting()) return;
+    setRestarting(true);
+    setRestartError(null);
+    try {
+      const update = computerUsePort().update;
+      await update.restartWhenIdle(idleRestartTarget(await update.getStatus()));
+    } catch (cause) {
+      if (!disposed) setRestartError(errorMessage(cause, t("update.idleRestart.requestFailed")));
+    } finally {
+      if (!disposed) setRestarting(false);
+    }
+  }
+
   const recheckOnReturn = () => {
     if (showPermissions()) void loadState();
   };
@@ -116,22 +137,17 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
 
   const showPermissions = () => {
     const status = state()?.status;
-    return (status === "permissions-required" || status === "ready") && permissions().length > 0;
+    return (
+      (status === "permissions-required" || status === "restart-required" || status === "ready") &&
+      permissions().length > 0
+    );
   };
 
-  /** Every status that leaves Computer Use not working, which the one alert below reports. */
   const unavailable = () => {
     const status = state()?.status;
     return status === "unsupported" || status === "driver-missing" || status === "error";
   };
 
-  /**
-   * The manual way back, for a user whose desktop gave this window no focus event.
-   *
-   * Offered while the rows are up, granted or not: a grant is taken away in System Settings as
-   * easily as it is given, and a panel that reads "Granted" with no way to ask again would keep
-   * saying so long after macOS stopped agreeing.
-   */
   const recheckButton = () => (
     <Show when={showPermissions()}>
       <Button type="button" variant="outline" size="sm" loading={loading()} onClick={() => void loadState()}>
@@ -167,11 +183,6 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
         </ItemGroup>
       </Show>
 
-      {/*
-       * One alert for every fault, the missing driver included. OpenBot carries the driver, so a
-       * build without one is a fault of that build and not a thing the user installs by hand; the
-       * panel therefore names no command and offers the same way back as the rest.
-       */}
       <Show when={unavailable() || (!loading() && error() !== null)}>
         <Alert tone="warning" class="computer-use-alert" role="status">
           <AlertIcon>
@@ -192,23 +203,67 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
         </Alert>
       </Show>
 
+      <Show when={state()?.status === "restart-required"}>
+        <Alert tone="warning" class="computer-use-alert" role="status">
+          <AlertIcon>
+            <TriangleAlert />
+          </AlertIcon>
+          <AlertContent>
+            <AlertTitle>{t("computerUse.restartRequired.title")}</AlertTitle>
+            <AlertDescription>{restartError() ?? t("computerUse.restartRequired.description")}</AlertDescription>
+          </AlertContent>
+          <AlertActions>
+            <Button type="button" variant="outline" size="sm" loading={restarting()} onClick={() => void restart()}>
+              <RefreshCw aria-hidden="true" />
+              {t("computerUse.restartRequired.action")}
+            </Button>
+          </AlertActions>
+        </Alert>
+      </Show>
+
       <Show when={showPermissions()}>
         <Show
           when={props.variant === "settings"}
-          fallback={<PermissionGroup busy={busyPermission()} permissions={permissions()} onOpen={openPermission} />}
+          fallback={
+            <PermissionGroup
+              busy={busyPermission()}
+              permissions={permissions()}
+              stillMissing={stillMissing()}
+              onOpen={openPermission}
+            />
+          }
         >
           <SettingsSection
             data-settings-row="computerUse.permissions.title"
             title={t("computerUse.permissions.title")}
             description={t("computerUse.permissions.description")}
           >
-            <PermissionGroup busy={busyPermission()} permissions={permissions()} onOpen={openPermission} />
+            <PermissionGroup
+              busy={busyPermission()}
+              permissions={permissions()}
+              stillMissing={stillMissing()}
+              onOpen={openPermission}
+            />
             {recheck()}
           </SettingsSection>
         </Show>
       </Show>
 
-      <Show when={state()?.status === "ready" && permissions().length === 0}>
+      <Show when={state()?.status === "ready" && permissions().length === 0 && state()?.message}>
+        {(limit) => (
+          <Alert tone="warning" class="computer-use-alert" role="status">
+            <AlertIcon>
+              <TriangleAlert />
+            </AlertIcon>
+            <AlertContent>
+              <AlertTitle>{t("computerUse.limited.title")}</AlertTitle>
+              <AlertDescription>{errorMessage(limit(), t("status.computerUse.inputRefused"))}</AlertDescription>
+            </AlertContent>
+          </Alert>
+        )}
+      </Show>
+
+      <Show when={state()?.status === "ready" && permissions().length === 0 && !state()?.message}>
         <Alert tone="success" class="computer-use-alert" role="status">
           <AlertIcon>
             <CircleCheck />
@@ -258,6 +313,7 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
 function PermissionGroup(props: {
   busy: MacPermissionId | null;
   permissions: ComputerUseState["permissions"];
+  stillMissing: ReadonlySet<MacPermissionId>;
   onOpen: (permission: MacPermissionId) => Promise<void>;
 }) {
   const { t } = useText();
@@ -275,17 +331,11 @@ function PermissionGroup(props: {
               <ItemContent>
                 <ItemTitle>{t(details.title)}</ItemTitle>
                 <ItemDescription>{t(details.description)}</ItemDescription>
+                <Show when={!permission.granted && props.stillMissing.has(permission.id)}>
+                  <ItemDescription class="computer-use-still-missing">{t(details.stillMissing)}</ItemDescription>
+                </Show>
               </ItemContent>
               <ItemActions>
-                {/*
-                 * The badge says where the grant stands; the button stays beside it. A grant is
-                 * taken away in the same pane it is given in, and a row that offered no way back
-                 * once it read "Granted" would leave the user to find that pane by themselves.
-                 *
-                 * The accent is on the one row that still needs the user, so a panel of two rows
-                 * says at a glance which one is left. A granted row keeps the way back and drops
-                 * both the accent and the word "Grant", which would ask for what it already has.
-                 */}
                 <Show when={permission.granted}>
                   <Badge variant="success-light">
                     <CircleCheck aria-hidden="true" />
@@ -300,8 +350,6 @@ function PermissionGroup(props: {
                   loading={props.busy === permission.id}
                   loadingLabel={t("computerUse.opening")}
                   disabled={props.busy !== null}
-                  // "Grant" alone is the same word on both rows, which says nothing about which
-                  // permission it opens to anybody who reads the buttons on their own.
                   aria-label={t(permission.granted ? "computerUse.manageLabel" : "computerUse.grantLabel", {
                     permission: t(details.title),
                   })}

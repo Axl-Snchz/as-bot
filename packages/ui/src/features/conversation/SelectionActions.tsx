@@ -5,7 +5,20 @@ import {
   serializeFileSelectionInstruction,
   serializeSelectionInstruction,
 } from "@openbot/contracts/selection-instruction";
-import { Button, Input, TextQuote } from "@openbot/ui";
+import {
+  ArrowUp,
+  Button,
+  ChevronRight,
+  CircleQuestionMark,
+  FileText,
+  Input,
+  Reload,
+  Scissors,
+  Smile,
+  Sparkles,
+  TextQuote,
+  X,
+} from "@openbot/ui";
 import { clamp } from "@openbot/ui/utils";
 import { Portal } from "@solidjs/web";
 import type { Element as SolidElement } from "solid-js";
@@ -13,27 +26,21 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show
 import { useText } from "../../text";
 
 const MESSAGE_TEXT_SELECTOR = "[data-selection-message-id]";
-/**
- * The text of a file in the side panel. `data-selection-file-quote` is its quote id without lines;
- * `data-selection-file-lines` marks text that is the file source, so a selection gives its lines.
- */
 const FILE_TEXT_SELECTOR = "[data-selection-file-quote]";
-/** A view with its own selection actions, such as a side thread. The actions around it leave its text alone. */
 const SCOPE_SELECTOR = "[data-selection-scope]";
 const INTERACTIVE_SELECTOR =
   'a, button, input, textarea, select, [contenteditable="true"], [role="button"], .message-citation';
+const SELECTABLE_INLINE_SELECTOR = ".message-file-reference, .message-link";
 const HIGHLIGHT_NAME = "openbot-message-selection";
 const VIEWPORT_MARGIN = 12;
 const TOOLBAR_GAP = 8;
 
 export interface MessageTextSelection {
-  /** The id of the selected message, or the quote id of the selected file passage. */
   messageId: string;
   text: string;
   range: Range;
 }
 
-/** The modifier of the quote chord with Shift and Period: Command on macOS, Control elsewhere. */
 export type QuoteShortcutModifier = "meta" | "ctrl";
 
 export interface SelectionRect {
@@ -90,19 +97,13 @@ export function selectionActionsPosition(
   return { top: clamp(idealTop, VIEWPORT_MARGIN, maximumTop), left, placement };
 }
 
-/**
- * Closes the selection action that shows. A press in a page frame reaches only that page, so the
- * window listeners of the other actions, in the app or in a different page, do not see it.
- */
 let closeShownAction: (() => void) | undefined;
 
-/** Makes `close` the one selection action that shows, and closes the action that showed before. */
 export function showSelectionAction(close: () => void): void {
   if (closeShownAction !== close) closeShownAction?.();
   closeShownAction = close;
 }
 
-/** Forgets `close` when its action goes away. */
 export function releaseSelectionAction(close: () => void): void {
   if (closeShownAction === close) closeShownAction = undefined;
 }
@@ -111,25 +112,21 @@ export function MessageSelectionActions(props: {
   contextKey: string | undefined;
   disabled: boolean;
   onSend: (messageId: string, body: string) => Promise<boolean>;
-  /** Puts the selected text in the composer as a quote. Without it, the toolbar has no Quote action. */
   onQuote?: ((messageId: string, text: string) => void) | undefined;
   quoteShortcut?: QuoteShortcutModifier;
-  /** The `data-selection-scope` element whose text these actions take. Without it, they take the text outside each scope. */
   scope?: HTMLElement | undefined;
 }) {
   const [selection, setSelection] = createSignal<MessageTextSelection | null>(null);
   const [fallbackHighlight, setFallbackHighlight] = createSignal(false);
+  const [documentHolds, setDocumentHolds] = createSignal(true);
   let lastContextKey: string | undefined;
 
   const clearSelection = () => {
-    // The highlight has one name for all actions, so only the actions that hold a selection clear it.
     if (!selection()) return;
     setSelection(null);
     clearPersistentHighlight();
   };
 
-  // Only for deliberate dismissals: the composer is contenteditable, so its caret is the document
-  // selection and clearing it here would wipe the caret out from under the person typing.
   const dismiss = () => {
     clearSelection();
     window.getSelection()?.removeAllRanges();
@@ -138,7 +135,6 @@ export function MessageSelectionActions(props: {
   const quote = () => {
     const active = selection();
     if (!active || !props.onQuote) return;
-    // The composer takes the caret next, so the message selection must go first.
     dismiss();
     props.onQuote(active.messageId, active.text);
   };
@@ -154,6 +150,7 @@ export function MessageSelectionActions(props: {
       return;
     }
     showSelectionAction(clearSelection);
+    setDocumentHolds(true);
     setSelection(next);
   };
 
@@ -173,10 +170,8 @@ export function MessageSelectionActions(props: {
   );
 
   createEffect(
-    () => selection(),
+    () => (documentHolds() ? null : selection()),
     (active) => {
-      // The cleanup clears the highlight of the previous selection. Without a selection, the highlight
-      // can be of other actions, such as those of a side thread, so it stays.
       if (!active) {
         setFallbackHighlight(false);
         return;
@@ -188,8 +183,6 @@ export function MessageSelectionActions(props: {
 
   onSettled(() => {
     const onPointerDown = (event: PointerEvent) => {
-      // A secondary button opens the native context menu, which reads the live selection: dismissing
-      // here would clear the text before Copy ever sees it.
       if (event.button !== 0) return;
       if (event.target instanceof Element && event.target.closest(".selection-actions-layer")) return;
       if (selection()) dismiss();
@@ -200,7 +193,8 @@ export function MessageSelectionActions(props: {
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        dismiss();
+        if (event.target instanceof HTMLElement && event.target.isContentEditable) clearSelection();
+        else dismiss();
         return;
       }
       if (event.target instanceof Element && event.target.closest(".selection-actions-layer")) return;
@@ -211,11 +205,17 @@ export function MessageSelectionActions(props: {
       event.preventDefault();
       quote();
     };
+    const onSelectionChange = () => {
+      const active = selection();
+      if (active) setDocumentHolds(selectionCovers(window.getSelection(), active.range));
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      document.removeEventListener("selectionchange", onSelectionChange);
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("keyup", onKeyUp);
@@ -262,9 +262,7 @@ export function SelectionActionsBar(props: {
   let content: HTMLDivElement | undefined;
   let animationFrame: number | undefined;
   let previousSelectionKey = "";
-  // Counts selection changes. A send that ends after one applies its result to no selection.
   let selectionGeneration = 0;
-  // A new mouse selection dismisses this bar on `pointerdown` and mounts a new one on `pointerup`.
   onCleanup(() => {
     selectionGeneration += 1;
   });
@@ -398,8 +396,6 @@ export function SelectionActionsBar(props: {
     } catch {
       sent = false;
     }
-    // The user selected other text while it sent: the bar now belongs to that selection, or a new bar
-    // shows it. The late reply must not dismiss that selection.
     if (generation !== selectionGeneration) return;
     if (sent) props.onDismiss();
     else setMode("error");
@@ -465,7 +461,7 @@ export function SelectionActionsBar(props: {
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => void submit(lastInstruction())}
               >
-                <RetryIcon />
+                <Reload class="selection-actions-icon" />
                 <span class="selection-actions-label">{t("common.retry")}</span>
               </Button>
               <Button
@@ -477,7 +473,7 @@ export function SelectionActionsBar(props: {
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={props.onDismiss}
               >
-                <CloseSelectionIcon />
+                <X class="selection-actions-icon" />
               </Button>
             </Show>
 
@@ -537,29 +533,29 @@ export function SelectionActionsBar(props: {
                 </Show>
                 <PresetButton
                   label={t("chat.selection.explain")}
-                  icon={<ExplainIcon />}
+                  icon={<CircleQuestionMark class="selection-actions-icon" />}
                   onSelect={() => void submit(SELECTION_ACTION_INSTRUCTIONS.Explain)}
                 />
                 <PresetButton
                   label={t("chat.selection.improve")}
-                  icon={<ImproveIcon />}
+                  icon={<Sparkles class="selection-actions-icon" />}
                   onSelect={() => void submit(SELECTION_ACTION_INSTRUCTIONS.Improve)}
                 />
                 <Show when={expanded()}>
                   <div class="selection-actions-more-presets">
                     <PresetButton
                       label={t("chat.selection.shorten")}
-                      icon={<ShortenIcon />}
+                      icon={<Scissors class="selection-actions-icon" />}
                       onSelect={() => void submit(SELECTION_ACTION_INSTRUCTIONS.Shorten)}
                     />
                     <PresetButton
                       label={t("chat.selection.tone")}
-                      icon={<ToneIcon />}
+                      icon={<Smile class="selection-actions-icon" />}
                       onSelect={() => void submit(SELECTION_ACTION_INSTRUCTIONS.Tone)}
                     />
                     <PresetButton
                       label={t("chat.selection.grammar")}
-                      icon={<GrammarIcon />}
+                      icon={<FileText class="selection-actions-icon" />}
                       onSelect={() => void submit(SELECTION_ACTION_INSTRUCTIONS.Grammar)}
                     />
                   </div>
@@ -575,7 +571,7 @@ export function SelectionActionsBar(props: {
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => setExpanded((value) => !value)}
                 >
-                  <ChevronIcon />
+                  <ChevronRight class="selection-actions-icon" />
                 </Button>
               </div>
 
@@ -592,7 +588,7 @@ export function SelectionActionsBar(props: {
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => void submit(prompt())}
                 >
-                  <SendIcon />
+                  <ArrowUp class="selection-actions-icon" />
                 </Button>
               </div>
             </Show>
@@ -619,7 +615,6 @@ function PresetButton(props: { label: string; icon: SolidElement; onSelect: () =
   );
 }
 
-/** The Quote action of a selection toolbar. A press keeps the selection, so the click can quote it. */
 export function QuoteSelectionButton(props: { quoteShortcut: QuoteShortcutModifier | undefined; onQuote: () => void }) {
   const { t } = useText();
   return (
@@ -641,10 +636,8 @@ export function QuoteSelectionButton(props: { quoteShortcut: QuoteShortcutModifi
   );
 }
 
-/* The Quote button, so the presets do not clip it. */
 const QUOTE_ACTION_WIDTH = 84;
 
-/** ⌘⇧. on macOS, Ctrl+Shift+. elsewhere. A key that a visual reply page gives to the app counts too. */
 export function isQuoteShortcut(
   event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "code">,
   modifier: QuoteShortcutModifier,
@@ -663,7 +656,6 @@ function messageTextBlock(node: Node): HTMLElement | null {
   return element?.closest<HTMLElement>(`${MESSAGE_TEXT_SELECTOR}, ${FILE_TEXT_SELECTOR}`) ?? null;
 }
 
-/** The quote id of a file passage. Source text gives the lines; rendered Markdown names only the file. */
 function fileSelectionQuoteId(block: HTMLElement, range: Range): string | undefined {
   const id = block.dataset.selectionFileQuote;
   const target = id ? fileQuoteTarget(id) : null;
@@ -683,12 +675,26 @@ function lineBreaks(value: string): number {
 
 function rangeIntersectsInteractiveContent(range: Range, root: HTMLElement): boolean {
   return Array.from(root.querySelectorAll(INTERACTIVE_SELECTOR)).some((element) => {
+    if (element.matches(SELECTABLE_INLINE_SELECTOR)) return false;
     try {
       return range.intersectsNode(element);
     } catch {
       return false;
     }
   });
+}
+
+function selectionCovers(selection: Selection | null, range: Range): boolean {
+  if (selection?.rangeCount !== 1 || selection.isCollapsed) return false;
+  const current = selection.getRangeAt(0);
+  try {
+    return (
+      current.compareBoundaryPoints(Range.END_TO_START, range) < 0 &&
+      current.compareBoundaryPoints(Range.START_TO_END, range) > 0
+    );
+  } catch {
+    return false;
+  }
 }
 
 function installPersistentHighlight(range: Range): boolean {
@@ -717,89 +723,4 @@ function rectValue(rect: DOMRect): SelectionRect {
     width: rect.width,
     height: rect.height,
   };
-}
-
-function SelectionIcon(props: { children: SolidElement }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 20 20" class="ui-glyph-20 selection-actions-icon">
-      {props.children}
-    </svg>
-  );
-}
-
-function ExplainIcon() {
-  return (
-    <SelectionIcon>
-      <circle cx="10" cy="10" r="6.75" />
-      <path d="M8.2 8.1a1.9 1.9 0 0 1 3.7.55c0 1.5-1.9 1.65-1.9 3M10 14.2h.01" />
-    </SelectionIcon>
-  );
-}
-
-function ImproveIcon() {
-  return (
-    <SelectionIcon>
-      <path d="m10 2.9 1.1 4.2L15.3 8l-4.2 1.1-1.1 4.2-1.1-4.2L4.7 8l4.2-.9zM15.2 12.5l.5 1.8 1.8.5-1.8.5-.5 1.8-.5-1.8-1.8-.5 1.8-.5z" />
-    </SelectionIcon>
-  );
-}
-
-function ShortenIcon() {
-  return (
-    <SelectionIcon>
-      <circle cx="6" cy="6" r="2.2" />
-      <circle cx="6" cy="14" r="2.2" />
-      <path d="m7.8 7.2 7 5.6M7.8 12.8l7-5.6" />
-    </SelectionIcon>
-  );
-}
-
-function ToneIcon() {
-  return (
-    <SelectionIcon>
-      <circle cx="10" cy="10" r="6.75" />
-      <path d="M7.2 8h.01M12.8 8h.01M7.1 11.5c.8 1.15 1.77 1.7 2.9 1.7s2.1-.55 2.9-1.7" />
-    </SelectionIcon>
-  );
-}
-
-function GrammarIcon() {
-  return (
-    <SelectionIcon>
-      <rect x="3.5" y="4" width="13" height="12" rx="2" />
-      <path d="M6.5 8h7M6.5 11h5M6.5 14h3" />
-    </SelectionIcon>
-  );
-}
-
-function ChevronIcon() {
-  return (
-    <SelectionIcon>
-      <path d="m8 5 5 5-5 5" />
-    </SelectionIcon>
-  );
-}
-
-function SendIcon() {
-  return (
-    <SelectionIcon>
-      <path d="M10 15.5v-11M5.7 8.8 10 4.5l4.3 4.3" />
-    </SelectionIcon>
-  );
-}
-
-function RetryIcon() {
-  return (
-    <SelectionIcon>
-      <path d="M15 7.2A5.7 5.7 0 1 0 15.4 12M15 3.9v3.7h-3.7" />
-    </SelectionIcon>
-  );
-}
-
-function CloseSelectionIcon() {
-  return (
-    <SelectionIcon>
-      <path d="m5.5 5.5 9 9m0-9-9 9" />
-    </SelectionIcon>
-  );
 }

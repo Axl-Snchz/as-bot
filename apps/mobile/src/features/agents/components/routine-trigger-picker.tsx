@@ -1,22 +1,21 @@
 import type { MobileTextKey } from "@openbot/i18n/mobile";
-import { ROUTINE_SAVED_DRAFT_KIND_VALUES, type RoutineDraftKind } from "@openbot/team-client/routine-schedule-draft";
+import {
+  ROUTINE_DRAFT_KIND_VALUES,
+  ROUTINE_SAVED_DRAFT_KIND_VALUES,
+  type RoutineDraftKind,
+} from "@openbot/team-client/routine-schedule-draft";
 import { Typography } from "heroui-native";
-import AlarmClock from "lucide-react-native/icons/alarm-clock";
-import Check from "lucide-react-native/icons/check";
-import ChevronsDownUp from "lucide-react-native/icons/chevrons-down-up";
-import ChevronsUpDown from "lucide-react-native/icons/chevrons-up-down";
-import Webhook from "lucide-react-native/icons/webhook";
 import { useState } from "react";
 import { View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { SettingsRow } from "@/features/settings/components/settings-content";
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
+import { AlarmClock, Check, ChevronsDownUp, ChevronsUpDown, Webhook } from "@/shared/ui/icons";
 
-/** What starts a routine: a schedule frequency, or a request to its webhook. */
 export type RoutineTriggerChoice = RoutineDraftKind | "webhook";
 
-const TRIGGER_TEXT = {
+export const TRIGGER_TEXT = {
   once: { title: "mobile.agent.record.repeat.once", description: "mobile.agent.trigger.onceDescription" },
   hourly: { title: "mobile.agent.record.repeat.hourly", description: "mobile.agent.trigger.hourlyDescription" },
   daily: { title: "mobile.agent.record.repeat.daily", description: "mobile.agent.trigger.dailyDescription" },
@@ -29,14 +28,14 @@ const TRIGGER_TEXT = {
 
 function TriggerIcon({ choice, color }: { choice: RoutineTriggerChoice; color: string }) {
   const Icon = choice === "webhook" ? Webhook : AlarmClock;
-  return <Icon size={20} color={color} strokeWidth={1.75} />;
+  return <Icon size={20} color={color} />;
 }
 
-function Divider() {
+export function Divider() {
   return <View className="ml-4 h-px bg-grouped-border" />;
 }
 
-function GroupLabel({ children }: { children: string }) {
+export function GroupLabel({ children }: { children: string }) {
   return (
     <View className="px-4 pb-1 pt-3">
       <Typography type="body-xs" className="text-grouped-secondary">
@@ -46,20 +45,16 @@ function GroupLabel({ children }: { children: string }) {
   );
 }
 
-/**
- * The first row of the trigger card: what starts the routine, with one line that tells when it runs.
- * A press shows the choices below it, as on desktop: the schedule frequencies first, then the webhook
- * in its own group. The selected choice has a check.
- */
 export function RoutineTriggerPicker({
   value,
   webhook,
+  once = false,
   disabled,
   onSelect,
 }: {
   value: RoutineTriggerChoice;
-  /** False hides the webhook choice, for a host that cannot receive webhooks. */
   webhook: boolean;
+  once?: boolean;
   disabled: boolean;
   onSelect: (choice: RoutineTriggerChoice) => void;
 }) {
@@ -78,7 +73,7 @@ export function RoutineTriggerPicker({
         disclosure={false}
         leading={<TriggerIcon choice={choice} color={muted} />}
         supportingText={t(TRIGGER_TEXT[choice].description)}
-        trailing={choice === value ? <Check size={18} color={accent} strokeWidth={2} /> : null}
+        trailing={choice === value ? <Check size={18} color={accent} /> : null}
         onPress={() => {
           setOpen(false);
           if (choice === value) return;
@@ -98,7 +93,7 @@ export function RoutineTriggerPicker({
         expanded={shown}
         leading={<TriggerIcon choice={value} color={muted} />}
         supportingText={t(TRIGGER_TEXT[value].description)}
-        trailing={<Toggle size={18} color={muted} strokeWidth={1.5} />}
+        trailing={<Toggle size={18} color={muted} />}
         onPress={() => setOpen((current) => !current)}
       >
         <Typography.Paragraph>{t(TRIGGER_TEXT[value].title)}</Typography.Paragraph>
@@ -107,7 +102,7 @@ export function RoutineTriggerPicker({
         <>
           <Divider />
           <GroupLabel>{t("mobile.agent.record.schedule")}</GroupLabel>
-          {ROUTINE_SAVED_DRAFT_KIND_VALUES.map(option)}
+          {(once ? ROUTINE_DRAFT_KIND_VALUES : ROUTINE_SAVED_DRAFT_KIND_VALUES).map(option)}
           {webhook ? (
             <>
               <Divider />

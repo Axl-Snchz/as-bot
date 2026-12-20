@@ -1,109 +1,124 @@
 import { AppLogo, type AppLogoVariant, ProviderLogo } from "@openbot/brand";
+import type { CreditMediaModel } from "@openbot/contracts/credit-media";
+import { usageTone } from "@openbot/team-client/plan-limits";
 import {
-  Bot,
+  AppWindow,
   Button,
-  CalendarClock,
-  ChartArea,
+  buttonVariants,
+  ContextMenu,
   DropdownMenu,
-  Ellipsis,
-  GalleryVerticalEnd,
-  ListChecks,
+  Eye,
+  EyeOff,
   MotionTooltip,
   Pin,
-  Settings,
-  Store,
-  Waypoints,
-  Workflow,
+  PinOff,
+  Plug,
+  toast,
 } from "@openbot/ui";
-import { AccountUsageDetails } from "@openbot/ui/features/account/AccountUsageDetails";
-import { type AccountUsageProviderRow, accountUsageRowKey } from "@openbot/ui/features/account/account-usage-view";
+import { AccountUsageWindowList } from "@openbot/ui/features/account/AccountUsageDetails";
+import type { AccountUsagePaceChoice, AccountUsageProviderRow } from "@openbot/ui/features/account/account-usage-view";
 import { useText } from "@openbot/ui/text";
 import { Dynamic, type JSX } from "@solidjs/web";
-import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
-import { dedupeCopilotCustomUsageRows, dedupeCopilotUsageRows } from "../account/copilot-usage-dedup";
-import { type CustomAgentUsageRow, customAgentCopilotUsageRow } from "../account/custom-agent-usage";
-import { AccountUsageRingIcon, accountUsageRingGroups, accountUsageRingTracks } from "../account/usage-rings";
-import { createRailReorder, type RailButtonNativeProps, type RailReorderEntry } from "./page-rail-reorder";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { CreditIcon } from "../credits/CreditIcon";
+import { CreditsRailChip, type CreditsRailChipProps } from "../credits/CreditsRailChip";
+import type { CreditsRailMenu } from "../credits/credits-store";
+import { RailIcon } from "./RailIcon";
+import { RailServerResources, type RailServerResourcesData } from "./RailServerResources";
 
-export { mergePageRailPersistedReorderableIds, mergePageRailReorderableIds } from "./page-rail-reorder";
+import { RailUsage, usageRingLayout } from "./RailUsage";
 
-/** One rail button. Its name shows as a tooltip, unless it has a `card`: the card shows instead. */
+interface RailMenuItem {
+  label: string;
+  icon: typeof AppWindow;
+  open: (button: HTMLElement) => void;
+}
+
+function RailContextMenu(props: {
+  label: string;
+  items: readonly RailMenuItem[];
+  button: () => HTMLElement | undefined;
+}) {
+  return (
+    <ContextMenu.Portal>
+      <ContextMenu.Content class="agent-context-menu" aria-label={props.label}>
+        <For each={props.items}>
+          {(item) => (
+            <ContextMenu.Item
+              onSelectAfterClose={() => {
+                const button = props.button();
+                if (button) item.open(button);
+              }}
+            >
+              <Dynamic component={item.icon} class="agent-context-icon size-4" aria-hidden="true" />
+              <span>{item.label}</span>
+            </ContextMenu.Item>
+          )}
+        </For>
+      </ContextMenu.Content>
+    </ContextMenu.Portal>
+  );
+}
+
 function RailButton(props: {
   label: string;
-  /** Renders the card while it is open. */
   card?: () => JSX.Element;
   current?: boolean;
   class?: string;
-  tooltipSuppressed?: boolean;
-  buttonProps?: RailButtonNativeProps;
+  menu?: readonly RailMenuItem[] | undefined;
   onClick: (button: HTMLElement) => void;
+  onPreload?: (() => void) | undefined;
   children: JSX.Element;
 }) {
-  const nativeButtonProps: Omit<RailButtonNativeProps, "registerButton" | "onClick"> = {
-    get draggable() {
-      return props.buttonProps?.draggable;
-    },
-    get "data-rail-reorder-id"() {
-      return props.buttonProps?.["data-rail-reorder-id"];
-    },
-    get "data-rail-draggable"() {
-      return props.buttonProps?.["data-rail-draggable"];
-    },
-    get "data-rail-dragging"() {
-      return props.buttonProps?.["data-rail-dragging"];
-    },
-    get "data-rail-drop-target"() {
-      return props.buttonProps?.["data-rail-drop-target"];
-    },
-    get "aria-describedby"() {
-      return props.buttonProps?.["aria-describedby"];
-    },
-    get "aria-keyshortcuts"() {
-      return props.buttonProps?.["aria-keyshortcuts"];
-    },
-    get onDragStart() {
-      return props.buttonProps?.onDragStart;
-    },
-    get onDragOver() {
-      return props.buttonProps?.onDragOver;
-    },
-    get onDrop() {
-      return props.buttonProps?.onDrop;
-    },
-    get onDragEnd() {
-      return props.buttonProps?.onDragEnd;
-    },
-    get onKeyDown() {
-      return props.buttonProps?.onKeyDown;
-    },
-  };
-  const nativeRegisterButton = () => props.buttonProps?.registerButton;
-  const nativeOnClick = () => props.buttonProps?.onClick;
-
-  const button = () => {
-    return (
-      <Button<"button">
-        variant="ghost"
-        type="button"
-        class={props.class ? `window-rail-button ${props.class}` : "window-rail-button"}
-        aria-label={props.label}
-        aria-current={props.current ? "page" : undefined}
-        {...nativeButtonProps}
-        ref={(button) => nativeRegisterButton()?.(button)}
-        onClick={(event: MouseEvent & { currentTarget: HTMLButtonElement; target: Element }) => {
-          nativeOnClick()?.(event);
-          if (!event.defaultPrevented) props.onClick(event.currentTarget);
-        }}
-      >
-        {props.children}
-      </Button>
-    );
-  };
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  const plain = () => (
+    <Button
+      variant="ghost"
+      type="button"
+      class={props.class ? `window-rail-button ${props.class}` : "window-rail-button"}
+      aria-label={props.label}
+      aria-current={props.current ? "page" : undefined}
+      onPointerEnter={() => props.onPreload?.()}
+      onFocus={() => props.onPreload?.()}
+      onClick={(event) => props.onClick(event.currentTarget)}
+    >
+      {props.children}
+    </Button>
+  );
+  const button = () => (
+    <Show when={props.menu} fallback={plain()}>
+      {(items) => {
+        let element: HTMLElement | undefined;
+        return (
+          <ContextMenu.Root modal={false} onOpenChange={setMenuOpen}>
+            <ContextMenu.Trigger
+              as="button"
+              type="button"
+              ref={(trigger: HTMLElement) => {
+                element = trigger;
+              }}
+              class={`${buttonVariants({ variant: "ghost" })} window-rail-button`}
+              aria-label={props.label}
+              aria-current={props.current ? "page" : undefined}
+              onPointerEnter={() => props.onPreload?.()}
+              onFocus={() => props.onPreload?.()}
+              onClick={(event: MouseEvent) => {
+                if (event.currentTarget instanceof HTMLElement) props.onClick(event.currentTarget);
+              }}
+            >
+              {props.children}
+            </ContextMenu.Trigger>
+            <RailContextMenu label={props.label} items={items()} button={() => element} />
+          </ContextMenu.Root>
+        );
+      }}
+    </Show>
+  );
   return (
     <Show
       when={props.card}
       fallback={
-        <MotionTooltip content={props.label} suppressed={props.tooltipSuppressed}>
+        <MotionTooltip content={props.label} suppressed={menuOpen()}>
           {button()}
         </MotionTooltip>
       }
@@ -115,7 +130,6 @@ function RailButton(props: {
           placement="right-end"
           openDelay={250}
           closeDelay={75}
-          suppressed={props.tooltipSuppressed}
         >
           {button()}
         </MotionTooltip>
@@ -124,234 +138,223 @@ function RailButton(props: {
   );
 }
 
-/**
- * The limits of one provider as concentric rings: the outer ring is the longest window, the inner
- * ring the shortest. Each arc shows how much is left, in the tone of that window. The hover card
- * shows the windows with their reset times. `shared` are the readings that count the same quota, such
- * as Cursor on a merged Grok plan: the card lists them, with no ring of their own. The ring draws the
- * reading with the least left, so a shared reading that runs out first still shows.
- */
-function UsageRings(props: {
-  row: AccountUsageProviderRow;
-  shared: readonly AccountUsageProviderRow[];
-  onOpen: (button: HTMLElement) => void;
-  buttonProps?: RailButtonNativeProps;
-  tooltipSuppressed?: boolean;
-}) {
-  const { t, format } = useText();
-  const rows = () => [props.row, ...props.shared];
-  const label = () =>
-    t("app.rail.usageRings", {
-      name: format.list(rows().map((row) => row.name)),
-      windows: rows()
-        .flatMap((row) => row.windows)
-        .map((window) => t("account.usage.row.window", { window: window.label, percent: window.remainingPercent }))
-        .join(", "),
-    });
+const START_RING_PLACES = 5;
+const RAIL_MIN_FREE = 12;
+
+export interface CustomAgentUsageRailRow {
+  id: string;
+  name: string;
+  text: string;
+}
+
+function CustomAgentUsageButton(props: { row: CustomAgentUsageRailRow; onOpen: (button: HTMLElement) => void }) {
+  const { t } = useText();
   return (
     <RailButton
-      label={label()}
+      label={t("app.rail.customAgentUsage", { name: props.row.name })}
       card={() => (
-        <AccountUsageDetails
-          rows={rows()}
-          loading={false}
-          error={null}
-          refreshActive={false}
-          refreshDisabled
-          onRefresh={() => undefined}
-          title={<h2 class="account-usage-popover-title">{t("account.usage.title")}</h2>}
-        />
+        <div class="window-rail-agent-usage">
+          <h2 class="account-usage-popover-title">{props.row.name}</h2>
+          <p class="window-rail-agent-usage-text">{props.row.text}</p>
+        </div>
       )}
       class="window-rail-usage"
-      tooltipSuppressed={props.tooltipSuppressed}
-      buttonProps={props.buttonProps}
       onClick={props.onOpen}
     >
-      <AccountUsageRingIcon tracks={accountUsageRingTracks(rows())} />
-      <ProviderLogo provider={props.row.logo ?? props.row.provider} class="window-rail-usage-logo" />
+      <ProviderLogo provider="acp" class="window-rail-usage-logo window-rail-agent-usage-logo" />
     </RailButton>
   );
 }
 
-/** One saved custom agent row for rail usage. */
-export type CustomAgentUsageRailRow = CustomAgentUsageRow;
+export interface MediaCreditsRailRow {
+  key: string;
+  provider: "sunra" | "higgsfield";
+  name: string;
+  available: number;
+  quota: number | null;
+  number?: number | undefined;
+}
 
-/**
- * One saved custom agent in the rail. Copilot quota uses the same ring treatment as built-in providers,
- * with remaining percentage from credits counters.
- */
-function CustomAgentUsageButton(props: {
-  row: CustomAgentUsageRailRow;
-  onOpen: (button: HTMLElement) => void;
-  buttonProps?: RailButtonNativeProps;
-  tooltipSuppressed?: boolean;
-}) {
-  const text = useText();
-  const { t } = text;
-  const copilotUsageRow = () => customAgentCopilotUsageRow(props.row, text);
-  const usageLabel = () => {
-    return t("app.rail.customAgentUsage", { name: props.row.name });
-  };
-  const card = () => {
-    if (props.row.quota?.state === "error")
-      return (
-        <div class="window-rail-agent-usage">
-          <h2 class="account-usage-popover-title">{props.row.name}</h2>
-          <p class="account-usage-popover-error">{t(props.row.quota.messageKey)}</p>
-        </div>
-      );
-    return (
-      <div class="window-rail-agent-usage">
-        <h2 class="account-usage-popover-title">{props.row.name}</h2>
-        <p class="window-rail-agent-usage-text">
-          {props.row.quota?.state === "no-data"
-            ? t("app.rail.customAgentNoUsage")
-            : (props.row.usageText ?? t("app.rail.customAgentNoUsage"))}
-        </p>
-      </div>
-    );
+function mediaCreditsPercent(row: MediaCreditsRailRow): number {
+  const quota = row.quota ?? 0;
+  return quota > 0 ? Math.min(100, Math.round((row.available / quota) * 100)) : 0;
+}
+
+function mediaCreditsTone(row: MediaCreditsRailRow) {
+  if (row.quota !== null) return usageTone(mediaCreditsPercent(row));
+  return row.available > 0 ? "neutral" : "critical";
+}
+
+function MediaCreditsButton(props: { row: MediaCreditsRailRow; onOpen: (button: HTMLElement) => void }) {
+  const { t, format } = useText();
+  const percent = () => mediaCreditsPercent(props.row);
+  const label = () => {
+    const credits = format.number(props.row.available);
+    const quota = props.row.quota;
+    return quota !== null
+      ? t("app.rail.mediaCreditsQuota", { name: props.row.name, credits, quota: format.number(quota) })
+      : t("app.rail.mediaCredits", { name: props.row.name, credits });
   };
   return (
-    <Show
-      when={copilotUsageRow()}
-      fallback={
-        <RailButton
-          label={usageLabel()}
-          card={card}
-          class="window-rail-usage"
-          onClick={props.onOpen}
-          buttonProps={props.buttonProps}
-          tooltipSuppressed={props.tooltipSuppressed}
-        >
-          <ProviderLogo provider={props.row.providerLogo} class="window-rail-usage-logo window-rail-agent-usage-logo" />
-        </RailButton>
-      }
-    >
-      {(row) => (
-        <UsageRings
-          row={row()}
-          shared={[]}
-          onOpen={props.onOpen}
-          buttonProps={props.buttonProps}
-          tooltipSuppressed={props.tooltipSuppressed}
-        />
+    <RailButton
+      label={label()}
+      card={() => (
+        <ul class="account-usage-providers" aria-label={props.row.name}>
+          <li class="account-usage-provider">
+            <ProviderLogo provider={props.row.provider} class="account-usage-provider-logo" />
+            <Show
+              when={props.row.quota !== null}
+              fallback={
+                <>
+                  <span class="account-usage-provider-copy">
+                    <strong class="account-usage-provider-name">{props.row.name}</strong>
+                    <span class="account-usage-provider-meta">{t("app.rail.mediaCreditsMeta")}</span>
+                  </span>
+                  <strong class="account-usage-provider-remaining">{format.number(props.row.available)}</strong>
+                </>
+              }
+            >
+              <strong class="account-usage-provider-name">{props.row.name}</strong>
+              <AccountUsageWindowList
+                windows={[
+                  {
+                    label: t("app.rail.mediaCreditsWindow", {
+                      credits: format.number(props.row.available),
+                      quota: format.number(props.row.quota ?? 0),
+                    }),
+                    remainingPercent: percent(),
+                    tone: usageTone(percent()),
+                    durationMins: null,
+                    resetsAt: null,
+                    resetsAtLabel: null,
+                  },
+                ]}
+                now={Date.now()}
+              />
+            </Show>
+          </li>
+        </ul>
       )}
-    </Show>
+      class="window-rail-credits"
+      onClick={props.onOpen}
+    >
+      <ProviderLogo provider={props.row.provider} class="window-rail-credits-logo" />
+      <span class="window-rail-credits-count" data-usage-tone={mediaCreditsTone(props.row)} aria-hidden="true">
+        {format.compact(props.row.available)}
+      </span>
+      <Show when={props.row.number}>
+        {(number) => (
+          <span class="window-rail-credits-badge" aria-hidden="true">
+            {number()}
+          </span>
+        )}
+      </Show>
+    </RailButton>
   );
 }
 
-/** The rail pages. Agents and Routines show the same page with a different sidebar list. */
 export type PageRailPage =
   | "agents"
-  | "routines"
+  | "dashboard"
   | "workflows"
   | "tasks"
   | "schedule"
   | "usage"
   | "library"
+  | "providers"
+  | "crm"
+  | "email"
   | "marketplace"
+  | "credits"
   | "settings";
 
-/** The pages that the user can pin to the rail, in rail order. Agents always shows. */
 export const PAGE_RAIL_PINNABLE_PAGES = [
-  "routines",
+  "dashboard",
   "workflows",
   "tasks",
   "schedule",
   "usage",
   "library",
+  "providers",
+  "crm",
+  "email",
 ] as const satisfies readonly PageRailPage[];
 export type PageRailPinnablePage = (typeof PAGE_RAIL_PINNABLE_PAGES)[number];
 
+export const PAGE_RAIL_HIDEABLE_ITEMS = ["credits", "marketplace", "help", "serverResources"] as const;
+export type PageRailHideableItem = (typeof PAGE_RAIL_HIDEABLE_ITEMS)[number];
+export const PAGE_RAIL_HIDDEN_BY_DEFAULT: ReadonlySet<PageRailHideableItem> = new Set(["serverResources"]);
+
 export interface PageRailProps {
   hidden: boolean;
-  /** The page in the card, or `null` while a page that the rail does not open shows. */
   current: PageRailPage | null;
-  /** The pages that show as rail buttons. The More menu has all pages, with a pin for each one. */
   pinned: readonly PageRailPinnablePage[];
   onPinChange: (page: PageRailPinnablePage, pinned: boolean) => void;
-  /** The plan limits of each provider account. Each one with a reported window shows as rings. */
   usageRows: readonly AccountUsageProviderRow[];
-  /** The custom agents on this computer, with their last usage answer when one is available. Absent on the web. */
+  onRefreshUsage?: (() => Promise<void>) | undefined;
+  usagePace?: AccountUsagePaceChoice | undefined;
   customAgentUsage?: readonly CustomAgentUsageRailRow[] | undefined;
-  /** Prefer built-in Copilot usage over custom Copilot usage when built-in is available and on. */
-  preferBuiltInCopilotUsage?: boolean | undefined;
-  /** The saved order of usage and custom-agent buttons in the lower rail group. */
-  reorderableOrder?: readonly string[] | undefined;
-  /** Saves the order of usage and custom-agent buttons in the lower rail group. */
-  onReorderableOrderChange?: ((order: readonly string[]) => void) | undefined;
+  mediaCredits?: readonly MediaCreditsRailRow[] | undefined;
+  onMediaCredits?: ((provider: MediaCreditsRailRow["provider"]) => void) | undefined;
   onAgents: () => void;
-  /** Absent when the server has no routines. */
-  onRoutines?: (() => void) | undefined;
-  /** Absent when the server has no workflows. */
+  onDashboard?: ((button: HTMLElement) => void) | undefined;
+  onDashboardWindow?: (() => void) | undefined;
   onWorkflows?: (() => void) | undefined;
-  /** Absent where the server keeps no tasks. */
+  onPreloadWorkflows?: (() => void) | undefined;
   onTasks?: ((button: HTMLElement) => void) | undefined;
-  /** Absent where there is no schedule page. */
   onSchedule?: ((button: HTMLElement) => void) | undefined;
   onUsage: (button: HTMLElement) => void;
-  /** Absent where the server keeps no files, such as the web client. */
   onLibrary?: ((button: HTMLElement) => void) | undefined;
-  /** Absent while Marketplace cannot open. */
+  onProviders?: ((button: HTMLElement) => void) | undefined;
+  onCrm?: ((button: HTMLElement) => void) | undefined;
+  onCrmConnectors?: ((button: HTMLElement) => void) | undefined;
+  onEmail?: ((button: HTMLElement) => void) | undefined;
+  onEmailWindow?: (() => void) | undefined;
   onMarketplace?: (() => void) | undefined;
+  onCredits?: (() => void) | undefined;
+  creditWallet?: CreditsRailMenu | null | undefined;
+  creditAgents?: boolean | undefined;
+  onCreditAgentsChange?: ((agents: boolean) => void) | undefined;
+  creditAsk?: boolean | undefined;
+  onCreditAskChange?: ((ask: boolean) => void) | undefined;
+  onCreditMove?: CreditsRailChipProps["onMove"];
+  onCreditPrices?: (() => void) | undefined;
+  creditModels?: readonly CreditMediaModel[] | undefined;
+  hiddenItems?: readonly PageRailHideableItem[] | undefined;
+  onHiddenChange?: ((item: PageRailHideableItem, hidden: boolean) => void) | undefined;
   onSettings: (button: HTMLElement) => void;
-  /** A notice for the Settings button, such as an update, when no other place shows it. A dot marks it. */
   settingsNotice?: string | undefined;
-  /** The Help menu, between Marketplace and Settings. */
   help: JSX.Element;
-  /**
-   * The OpenBot logo in the top row, for a window that has no macOS window buttons there. With
-   * `href`, the logo is a link to the OpenBot site.
-   */
+  server?: JSX.Element;
+  serverResources?: RailServerResourcesData | null | undefined;
   logo?: { variant: AppLogoVariant; href?: string | undefined } | undefined;
 }
 
-type ReorderableRailEntry =
-  | {
-      id: string;
-      kind: "usage";
-      label: string;
-      row: AccountUsageProviderRow;
-      shared: readonly AccountUsageProviderRow[];
-    }
-  | {
-      id: string;
-      kind: "custom-agent";
-      label: string;
-      row: CustomAgentUsageRailRow;
-    };
-
-/** A page that the user can pin to the rail. */
 interface RailPage {
   id: PageRailPinnablePage;
   label: string;
-  icon: typeof Bot;
   open: (button: HTMLElement) => void;
+  preload?: (() => void) | undefined;
+  menu?: readonly RailMenuItem[] | undefined;
 }
 
-/**
- * The More button of the rail. Its menu lists every page that the user can pin. A row opens its page;
- * the pin at the end of the row pins or unpins it, and the menu stays open. When the open page has no
- * rail button, the More button shows as the current page.
- */
 function RailMoreMenu(props: {
   pages: readonly RailPage[];
   current: PageRailPage | null;
   pinned: readonly PageRailPinnablePage[];
+  shown: readonly PageRailPinnablePage[];
   onPinChange: (page: PageRailPinnablePage, pinned: boolean) => void;
 }) {
   const { t } = useText();
   const [open, setOpen] = createSignal(false);
   let trigger: HTMLElement | undefined;
-  // A pin adds or removes a rail button above More, so the trigger moves. The menu keeps the place
-  // where it opened, so the row under the pointer stays the same.
   let anchor: DOMRect | undefined;
   const changeOpen = (next: boolean) => {
     anchor = next ? trigger?.getBoundingClientRect() : undefined;
     setOpen(next);
   };
   const pinned = (page: PageRailPinnablePage) => props.pinned.includes(page);
-  const currentInMenu = () => props.pages.some((page) => page.id === props.current && !pinned(page.id));
+  const currentInMenu = () => props.pages.some((page) => page.id === props.current && !props.shown.includes(page.id));
   return (
     <DropdownMenu.Root
       placement="right-start"
@@ -368,17 +371,20 @@ function RailMoreMenu(props: {
           aria-label={t("app.rail.more")}
           aria-current={currentInMenu() ? "page" : undefined}
         >
-          <Ellipsis aria-hidden="true" />
+          <RailIcon name="more" />
         </DropdownMenu.Trigger>
       </MotionTooltip>
       <DropdownMenu.Portal>
         <DropdownMenu.Content class="agent-context-menu window-rail-more-menu" aria-label={t("app.rail.more")}>
           <For each={props.pages} keyed={(page) => page.id}>
             {(page) => (
-              // The pin is its own menu item beside the page, so the keyboard reaches it.
               <div role="none" class="window-rail-more-row" data-pinned={pinned(page().id) ? "" : undefined}>
-                <DropdownMenu.Item onSelectAfterClose={() => trigger && page().open(trigger)}>
-                  <Dynamic component={page().icon} class="agent-context-icon size-4" aria-hidden="true" />
+                <DropdownMenu.Item
+                  onPointerEnter={() => page().preload?.()}
+                  onFocus={() => page().preload?.()}
+                  onSelectAfterClose={() => trigger && page().open(trigger)}
+                >
+                  <RailIcon name={page().id} class="agent-context-icon size-4" />
                   <span>{page().label}</span>
                 </DropdownMenu.Item>
                 <DropdownMenu.CheckboxItem
@@ -399,7 +405,62 @@ function RailMoreMenu(props: {
   );
 }
 
-/** The logo in the top row of the rail, in line with the icons of the rail and the server logo of the sidebar. */
+function RailItemsMenu(props: {
+  items: readonly { id: PageRailHideableItem; label: string }[];
+  hidden: (item: PageRailHideableItem) => boolean;
+  onHiddenChange: (item: PageRailHideableItem, hidden: boolean) => void;
+  serverResources: boolean;
+}) {
+  const { t } = useText();
+  const hide = (item: { id: PageRailHideableItem; label: string }) => {
+    props.onHiddenChange(item.id, true);
+    toast(t("app.rail.itemHidden", { name: item.label }), {
+      description: t("app.rail.itemHiddenHint"),
+      action: { label: t("menu.undo"), onClick: () => props.onHiddenChange(item.id, false) },
+    });
+  };
+  return (
+    <ContextMenu.Portal>
+      <ContextMenu.Content class="agent-context-menu" aria-label={t("app.rail.label")}>
+        <For each={props.items} keyed={(item) => item.id}>
+          {(item) => (
+            <Show
+              when={props.hidden(item().id)}
+              fallback={
+                <ContextMenu.Item onSelectAfterClose={() => hide(item())}>
+                  <EyeOff class="agent-context-icon size-4" aria-hidden="true" />
+                  <span>{t("app.rail.hideItem", { name: item().label })}</span>
+                </ContextMenu.Item>
+              }
+            >
+              <ContextMenu.Item onSelectAfterClose={() => props.onHiddenChange(item().id, false)}>
+                <Eye class="agent-context-icon size-4" aria-hidden="true" />
+                <span>{t("app.rail.showItem", { name: item().label })}</span>
+              </ContextMenu.Item>
+            </Show>
+          )}
+        </For>
+        <Show when={props.serverResources}>
+          <Show
+            when={props.hidden("serverResources")}
+            fallback={
+              <ContextMenu.Item onSelectAfterClose={() => props.onHiddenChange("serverResources", true)}>
+                <EyeOff class="agent-context-icon size-4" aria-hidden="true" />
+                <span>{t("app.rail.serverResourcesWhenHigh")}</span>
+              </ContextMenu.Item>
+            }
+          >
+            <ContextMenu.Item onSelectAfterClose={() => props.onHiddenChange("serverResources", false)}>
+              <Eye class="agent-context-icon size-4" aria-hidden="true" />
+              <span>{t("app.rail.serverResourcesAlways")}</span>
+            </ContextMenu.Item>
+          </Show>
+        </Show>
+      </ContextMenu.Content>
+    </ContextMenu.Portal>
+  );
+}
+
 function RailLogo(props: { variant: AppLogoVariant; href: string | undefined }) {
   const { t } = useText();
   return (
@@ -423,188 +484,290 @@ function RailLogo(props: { variant: AppLogoVariant; href: string | undefined }) 
   );
 }
 
-/**
- * The page rail at the left of the window, on desktop and on the web. Its buttons change the page in
- * the card. A usage ring shows the plan limits of one provider and opens the usage page.
- */
 export function PageRail(props: PageRailProps) {
   const { t } = useText();
-  const reorderShortcutId = `page-rail-reorder-shortcuts-${createUniqueId()}`;
-  /**
-   * One ring per reading, except a reading that counts the quota of another provider's own sign-in,
-   * such as Cursor on a merged Grok plan: that ring's card lists it instead.
-   */
-  const rings = createMemo(() => {
-    const rows = dedupeCopilotUsageRows(props.usageRows, Boolean(props.preferBuiltInCopilotUsage));
-    return accountUsageRingGroups(rows);
+  const [ringSlots, setRingSlots] = createSignal(START_RING_PLACES);
+  const [pageSlots, setPageSlots] = createSignal(Number.POSITIVE_INFINITY);
+  const ringLayout = createMemo(() => usageRingLayout(props.usageRows, ringSlots()));
+  let rail: HTMLElement | undefined;
+  let pageGroup: HTMLElement | undefined;
+  let railEnd: HTMLElement | undefined;
+  let endGroup: HTMLElement | undefined;
+  onSettled(() => {
+    if (!rail || !pageGroup || !railEnd || !endGroup) return;
+    const [nav, pagesBox, endBox, end] = [rail, pageGroup, railEnd, endGroup];
+    const measure = () => {
+      const button = end.lastElementChild;
+      if (!(button instanceof HTMLElement) || nav.hidden) return;
+      const slot = button.offsetHeight + Number.parseFloat(getComputedStyle(end).rowGap);
+      const rendered = ringLayout().shown.length + (ringLayout().more.length > 0 ? 1 : 0);
+      const endWithoutRings = endBox.offsetHeight - rendered * slot;
+      const ringMinimum = rendered > 0 ? slot : 0;
+      const pagesWithoutPinned = pagesBox.offsetHeight - shownPinnedPages().length * slot;
+      const height =
+        nav.getBoundingClientRect().bottom -
+        Number.parseFloat(getComputedStyle(nav).paddingBlockEnd) -
+        pagesBox.getBoundingClientRect().top -
+        RAIL_MIN_FREE;
+      const pinnedRoom = height - pagesWithoutPinned - endWithoutRings - ringMinimum;
+      const pinnedFit = Math.max(0, Math.min(pinnedPages().length, Math.floor(pinnedRoom / slot)));
+      setPageSlots(pinnedFit === pinnedPages().length ? Number.POSITIVE_INFINITY : pinnedFit);
+      const free = height - pagesWithoutPinned - pinnedFit * slot - endWithoutRings;
+      setRingSlots(Math.max(1, Math.floor(free / slot)));
+    };
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
+    for (const element of [nav, pagesBox, endBox]) observer.observe(element);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   });
-  /** The pages that this server has, in rail order. */
   const pages = createMemo((): RailPage[] => {
     const list: RailPage[] = [];
-    const { onRoutines, onWorkflows, onTasks, onSchedule } = props;
-    if (onRoutines) {
+    const { onWorkflows, onTasks, onSchedule } = props;
+    const onDashboard = props.onDashboard;
+    if (onDashboard) {
+      const onDashboardWindow = props.onDashboardWindow;
       list.push({
-        id: "routines",
-        label: t("sidebar.view.routines"),
-        icon: Workflow,
-        open: () => onRoutines(),
+        id: "dashboard",
+        label: t("app.rail.dashboard"),
+        open: onDashboard,
+        menu: onDashboardWindow && [
+          { label: t("dashboard.page.openWindow"), icon: AppWindow, open: () => onDashboardWindow() },
+        ],
       });
     }
     if (onWorkflows) {
       list.push({
         id: "workflows",
         label: t("app.rail.workflows"),
-        icon: Waypoints,
         open: () => onWorkflows(),
+        preload: props.onPreloadWorkflows,
       });
     }
     if (onTasks) {
-      list.push({ id: "tasks", label: t("app.rail.tasks"), icon: ListChecks, open: onTasks });
+      list.push({ id: "tasks", label: t("app.rail.tasks"), open: onTasks });
     }
     if (onSchedule) {
       list.push({
         id: "schedule",
         label: t("app.rail.schedule"),
-        icon: CalendarClock,
         open: onSchedule,
       });
     }
-    list.push({ id: "usage", label: t("app.rail.usage"), icon: ChartArea, open: props.onUsage });
+    list.push({ id: "usage", label: t("app.rail.usage"), open: props.onUsage });
     const onLibrary = props.onLibrary;
     if (onLibrary) {
-      list.push({ id: "library", label: t("app.rail.library"), icon: GalleryVerticalEnd, open: onLibrary });
+      list.push({ id: "library", label: t("app.rail.library"), open: onLibrary });
+    }
+    const onProviders = props.onProviders;
+    if (onProviders) {
+      list.push({ id: "providers", label: t("app.rail.providers"), open: onProviders });
+    }
+    const onCrm = props.onCrm;
+    if (onCrm) {
+      const onConnectors = props.onCrmConnectors;
+      list.push({
+        id: "crm",
+        label: t("app.rail.crm"),
+        open: onCrm,
+        menu: onConnectors && [{ label: t("crm.connectors.title"), icon: Plug, open: onConnectors }],
+      });
+    }
+    const onEmail = props.onEmail;
+    if (onEmail) {
+      const onEmailWindow = props.onEmailWindow;
+      list.push({
+        id: "email",
+        label: t("app.rail.email"),
+        open: onEmail,
+        menu: onEmailWindow && [{ label: t("email.page.openWindow"), icon: AppWindow, open: () => onEmailWindow() }],
+      });
     }
     return list;
   });
-  const reorderableEntries = createMemo((): ReorderableRailEntry[] => [
-    ...rings().map((ring) => ({
-      id: `usage:${accountUsageRowKey(ring.row)}`,
-      kind: "usage" as const,
-      label: ring.row.name,
-      row: ring.row,
-      shared: ring.shared,
-    })),
-    ...dedupeCopilotCustomUsageRows(props.customAgentUsage, Boolean(props.preferBuiltInCopilotUsage)).map((row) => ({
-      id: `custom-agent:${row.id}`,
-      kind: "custom-agent" as const,
-      label: row.name,
-      row,
-    })),
-  ]);
-  const reorderableEntriesById = createMemo(
-    () => new Map(reorderableEntries().map((entry) => [entry.id, entry] as const)),
-  );
-  const reorder = createRailReorder({
-    entries: () => reorderableEntries() satisfies readonly RailReorderEntry[],
-    controlledOrder: () => props.reorderableOrder,
-    onOrderChange: props.onReorderableOrderChange,
-    reorderShortcutId: () => reorderShortcutId,
-    describeMove: ({ label, position, total }) =>
-      t("app.rail.reorderMoved", {
-        name: label,
-        position,
-        total,
-      }),
-  });
-  const orderedReorderableEntries = createMemo(() => {
-    const byId = reorderableEntriesById();
-    return reorder.orderedIds().flatMap((id) => {
-      const entry = byId.get(id);
-      return entry ? [entry] : [];
-    });
-  });
+  const pinnedPages = createMemo(() => pages().filter((page) => props.pinned.includes(page.id)));
+  const shownPinnedPages = createMemo(() => pinnedPages().slice(0, pageSlots()));
+  const shown = (item: PageRailHideableItem) => !props.hiddenItems?.includes(item);
+  const serverResourcesAlwaysChange = () => {
+    const onHiddenChange = props.onHiddenChange;
+    return onHiddenChange ? (always: boolean) => onHiddenChange("serverResources", !always) : undefined;
+  };
+  const hideableItems = () => [
+    ...(props.onCredits ? [{ id: "credits" as const, label: t("app.rail.credits") }] : []),
+    ...(props.onMarketplace ? [{ id: "marketplace" as const, label: t("app.rail.marketplace") }] : []),
+    { id: "help" as const, label: t("app.help.label") },
+  ];
   return (
-    <nav class="window-rail" aria-label={t("app.rail.label")} hidden={props.hidden}>
-      <Show when={props.logo}>{(logo) => <RailLogo variant={logo().variant} href={logo().href} />}</Show>
-      <div class="window-rail-group">
-        <RailButton label={t("app.rail.agents")} current={props.current === "agents"} onClick={props.onAgents}>
-          <Bot aria-hidden="true" />
-        </RailButton>
-        <For each={pages().filter((page) => props.pinned.includes(page.id))} keyed={(page) => page.id}>
-          {(page) => (
-            <RailButton label={page().label} current={props.current === page().id} onClick={page().open}>
-              <Dynamic component={page().icon} aria-hidden="true" />
-            </RailButton>
-          )}
-        </For>
-        <RailMoreMenu pages={pages()} current={props.current} pinned={props.pinned} onPinChange={props.onPinChange} />
-      </div>
-      <div
-        class="window-rail-group window-rail-reorder-group"
-        data-rail-dragging={reorder.draggedId() ? "" : undefined}
+    <ContextMenu.Root modal={false}>
+      <ContextMenu.Trigger
+        as="nav"
+        class="window-rail"
+        aria-label={t("app.rail.label")}
+        hidden={props.hidden}
+        disabled={!props.onHiddenChange}
+        ref={(element: HTMLElement) => {
+          rail = element;
+        }}
       >
-        <For each={orderedReorderableEntries()} keyed={(entry) => entry.id}>
-          {(entry) => {
-            const usage = () => {
-              const value = entry();
-              return value.kind === "usage" ? value : null;
-            };
-            const custom = () => {
-              const value = entry();
-              return value.kind === "custom-agent" ? value : null;
-            };
-            return (
-              <Show
-                when={usage()}
-                fallback={
-                  <Show when={custom()}>
-                    {(item) => (
-                      <CustomAgentUsageButton
-                        row={item().row}
-                        onOpen={props.onUsage}
-                        buttonProps={reorder.buttonProps(item().id)}
-                        tooltipSuppressed={reorder.tooltipSuppressed(item().id)}
-                      />
-                    )}
-                  </Show>
-                }
-              >
-                {(item) => (
-                  <UsageRings
-                    row={item().row}
-                    shared={item().shared}
-                    onOpen={props.onUsage}
-                    buttonProps={reorder.buttonProps(item().id)}
-                    tooltipSuppressed={reorder.tooltipSuppressed(item().id)}
-                  />
-                )}
-              </Show>
-            );
+        <Show when={props.logo}>{(logo) => <RailLogo variant={logo().variant} href={logo().href} />}</Show>
+        <div
+          class="window-rail-group"
+          ref={(element) => {
+            pageGroup = element;
           }}
-        </For>
-        <Show when={props.onMarketplace}>
-          {(onMarketplace) => (
-            <RailButton
-              label={t("app.rail.marketplace")}
-              current={props.current === "marketplace"}
-              onClick={() => onMarketplace()()}
-            >
-              <Store aria-hidden="true" />
-            </RailButton>
-          )}
-        </Show>
-        {props.help}
-        <RailButton
-          label={
-            props.settingsNotice
-              ? t("app.rail.settingsNotice", { notice: props.settingsNotice })
-              : t("app.rail.settings")
-          }
-          current={props.current === "settings"}
-          onClick={props.onSettings}
         >
-          <Settings aria-hidden="true" />
-          <Show when={props.settingsNotice}>
-            <span class="window-rail-notice" aria-hidden="true" />
-          </Show>
-        </RailButton>
-      </div>
-      <span id={reorderShortcutId} class="sr-only">
-        {t("app.rail.reorderHint")}
-      </span>
-      <span class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {reorder.announcement()}
-      </span>
-    </nav>
+          <RailButton label={t("app.rail.agents")} current={props.current === "agents"} onClick={props.onAgents}>
+            <RailIcon name="agents" />
+          </RailButton>
+          <For each={shownPinnedPages()} keyed={(page) => page.id}>
+            {(page) => (
+              <RailButton
+                label={page().label}
+                current={props.current === page().id}
+                menu={[
+                  ...(page().menu ?? []),
+                  { label: t("sidebar.unpin"), icon: PinOff, open: () => props.onPinChange(page().id, false) },
+                ]}
+                onClick={page().open}
+                onPreload={page().preload}
+              >
+                <RailIcon name={page().id} />
+              </RailButton>
+            )}
+          </For>
+          <RailMoreMenu
+            pages={pages()}
+            current={props.current}
+            pinned={props.pinned}
+            shown={shownPinnedPages().map((page) => page.id)}
+            onPinChange={props.onPinChange}
+          />
+        </div>
+        <div
+          class="window-rail-end"
+          ref={(element) => {
+            railEnd = element;
+          }}
+        >
+          <div
+            class="window-rail-group"
+            ref={(element) => {
+              endGroup = element;
+            }}
+          >
+            <Show when={props.serverResources}>
+              {(resources) => (
+                <RailServerResources
+                  resources={resources()}
+                  always={shown("serverResources")}
+                  onAlwaysChange={serverResourcesAlwaysChange()}
+                />
+              )}
+            </Show>
+            <For each={ringLayout().shown} keyed={(ring) => ring.provider}>
+              {(ring) => (
+                <RailUsage
+                  groups={[ring()]}
+                  pace={props.usagePace}
+                  onOpen={props.onUsage}
+                  onRefresh={props.onRefreshUsage}
+                />
+              )}
+            </For>
+            <Show when={ringLayout().more.length}>
+              <RailUsage
+                groups={ringLayout().more}
+                overflow
+                pace={props.usagePace}
+                onOpen={props.onUsage}
+                onRefresh={props.onRefreshUsage}
+              />
+            </Show>
+            <For each={props.customAgentUsage ?? []} keyed={(row) => row.id}>
+              {(row) => <CustomAgentUsageButton row={row()} onOpen={props.onUsage} />}
+            </For>
+            <For each={props.mediaCredits ?? []} keyed={(row) => row.key}>
+              {(row) => <MediaCreditsButton row={row()} onOpen={() => props.onMediaCredits?.(row().provider)} />}
+            </For>
+            <Show when={shown("credits") && props.onCredits}>
+              {(onCredits) => (
+                <Show
+                  when={props.creditWallet}
+                  fallback={
+                    <RailButton
+                      label={t("app.rail.credits")}
+                      class="credit-rail-icon"
+                      current={props.current === "credits"}
+                      onClick={() => onCredits()()}
+                    >
+                      <span class="credit-rail-tile">
+                        <CreditIcon />
+                      </span>
+                    </RailButton>
+                  }
+                >
+                  {(wallet) => (
+                    <CreditsRailChip
+                      wallet={wallet()}
+                      current={props.current === "credits"}
+                      agents={props.creditAgents}
+                      onAgentsChange={props.onCreditAgentsChange}
+                      ask={props.creditAsk}
+                      onAskChange={props.onCreditAskChange}
+                      onMove={props.onCreditMove}
+                      onOpenPrices={props.onCreditPrices}
+                      creditModels={props.creditModels}
+                      onBuy={() => onCredits()()}
+                    />
+                  )}
+                </Show>
+              )}
+            </Show>
+            <Show when={shown("marketplace") && props.onMarketplace}>
+              {(onMarketplace) => (
+                <RailButton
+                  label={t("app.rail.marketplace")}
+                  current={props.current === "marketplace"}
+                  onClick={() => onMarketplace()()}
+                >
+                  <RailIcon name="marketplace" />
+                </RailButton>
+              )}
+            </Show>
+            <Show when={shown("help")}>{props.help}</Show>
+            <RailButton
+              label={
+                props.settingsNotice
+                  ? t("app.rail.settingsNotice", { notice: props.settingsNotice })
+                  : t("app.rail.settings")
+              }
+              current={props.current === "settings"}
+              onClick={props.onSettings}
+            >
+              <RailIcon name="settings" />
+              <Show when={props.settingsNotice}>
+                <span class="window-rail-notice" aria-hidden="true" />
+              </Show>
+            </RailButton>
+          </div>
+          <div class="window-rail-server-slot">{props.server}</div>
+        </div>
+      </ContextMenu.Trigger>
+      <Show when={props.onHiddenChange}>
+        {(onHiddenChange) => (
+          <RailItemsMenu
+            items={hideableItems()}
+            hidden={(item) => !shown(item)}
+            onHiddenChange={(item, hidden) => onHiddenChange()(item, hidden)}
+            serverResources={props.serverResources != null}
+          />
+        )}
+      </Show>
+    </ContextMenu.Root>
   );
 }

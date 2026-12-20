@@ -5,23 +5,15 @@ import { ADA, CLAUDE_CODE, type LandingFeatureId, type LandingTeamsOfferId, LINU
 import type { LandingQuestion } from "./landing-faq";
 import { OPENBOT_LINKS } from "./landing-links";
 import type { MobilePlatform } from "./mobile-apps";
+import { referralPageText } from "./referral-page-text";
 import { slot, slotted } from "./text-slots";
 
-/*
- * The text of the home page, built from `sitePage.landing.*` catalog keys. The route loaders of `/`,
- * `/pl` and `/pt` run `landingPageText` with `loadPageText`, and the sections read plain strings through
- * `useLandingText`. This module has only a type import of the catalogs, so the sections do not pull
- * them into the browser bundle.
- */
-
-/** A provider name with its logo in the hero sentence. `suffix` is the punctuation that stays on its line. */
 export interface HeroProviderPart {
   provider: ProviderLogoVariant;
   name: string;
   suffix: string;
 }
 
-/** Words of a feature sentence that link to a page under /providers. */
 interface FeatureLinkPart {
   text: string;
   slug: string;
@@ -36,7 +28,6 @@ const HERO_PROVIDERS: Readonly<Record<string, Omit<HeroProviderPart, "suffix">>>
   grok: { provider: "grok", name: "Grok" },
 };
 
-/** Punctuation that follows a provider name. It stays with the name, so a line does not start with it. */
 const LEADING_PUNCTUATION = /^[,.;:]/;
 
 function heroDescription(t: AppTranslate): (string | HeroProviderPart)[] {
@@ -92,9 +83,6 @@ function providersDescription(t: AppTranslate): FeatureDescriptionPart[] {
   });
 }
 
-/** One line of the list on each row. */
-const lines = (text: string) => text.split("\n").filter((line) => line.trim() !== "");
-
 function questions(t: AppTranslate): LandingQuestion[] {
   return [
     { question: t("sitePage.landing.faq.free.question"), answer: t("sitePage.landing.faq.free.answer") },
@@ -117,6 +105,8 @@ export function landingPageText(t: AppTranslate) {
   const [titleBefore = "", titleAfter = ""] = t("sitePage.landing.hero.title", { name: slot("name") })
     .split(slot("name"))
     .map((part) => part.trim());
+  const taskSlots = { agent: slot("agent"), provider: slot("provider") };
+  const morning = t("sitePage.landing.machine.morning");
   const channel = t("sitePage.landing.picture.channel");
   const downloadFor = (platform: DownloadPlatform) =>
     t("sitePage.marketplace.downloadFor", { platform: DOWNLOAD_PLATFORMS[platform].label });
@@ -193,25 +183,32 @@ export function landingPageText(t: AppTranslate) {
       title: t("sitePage.landing.preview.title"),
       loading: t("sitePage.landing.preview.loading"),
     },
-    network: {
-      /** The words appear one at a time. */
-      title: t("sitePage.landing.network.title").split(/\s+/).filter(Boolean),
-      description: t("sitePage.landing.network.description"),
-      eggs: {
-        greetings: lines(t("sitePage.landing.network.eggs.greetings")),
-        konami: lines(t("sitePage.landing.network.eggs.konami")),
-        party: lines(t("sitePage.landing.network.eggs.party")),
-        sudo: lines(t("sitePage.landing.network.eggs.sudo")),
-        tickle: lines(t("sitePage.landing.network.eggs.tickle")),
-        awake: lines(t("sitePage.landing.network.eggs.awake")),
-        busy: lines(t("sitePage.landing.network.eggs.busy")),
-        wonder: lines(t("sitePage.landing.network.eggs.wonder")),
-        sneeze: lines(t("sitePage.landing.network.eggs.sneeze")),
-        blessings: lines(t("sitePage.landing.network.eggs.blessings")),
-        wake: lines(t("sitePage.landing.network.eggs.wake")),
-        chats: lines(t("sitePage.landing.network.eggs.chats")),
-        hover: lines(t("sitePage.landing.network.eggs.hover")),
+    machine: {
+      title: t("sitePage.landing.machine.title"),
+      description: t("sitePage.landing.machine.description"),
+      tagline: t("sitePage.landing.machine.tagline"),
+      voice: t("sitePage.landing.machine.voice"),
+      tasks: t("sitePage.landing.machine.tasks"),
+      build: t("sitePage.landing.machine.build"),
+      test: t("sitePage.landing.machine.test"),
+      write: t("sitePage.landing.machine.write"),
+      status: {
+        write: t("sitePage.landing.machine.status.write", taskSlots),
+        build: t("sitePage.landing.machine.status.build", taskSlots),
+        test: t("sitePage.landing.machine.status.test", taskSlots),
       },
+      channels: t("sitePage.landing.machine.channels"),
+      routines: t("sitePage.landing.machine.routines"),
+      morning,
+      hour: t("routine.time.hour", { label: morning }),
+      minute: t("routine.time.minute", { label: morning }),
+      paused: t("routine.settings.paused"),
+      daily: t("sitePage.landing.machine.daily"),
+      play: t("sitePage.landing.machine.play"),
+      pause: t("sitePage.landing.machine.pause"),
+      sound: t("sitePage.landing.machine.sound"),
+      patch: t("sitePage.landing.machine.patch"),
+      face: t("sitePage.landing.machine.face"),
     },
     features: {
       title: t("sitePage.landing.features.title"),
@@ -221,7 +218,6 @@ export function landingPageText(t: AppTranslate) {
     picture: {
       channel,
       team: {
-        /** In the order of `LANDING_TEAM_SENDERS`. */
         messages: [
           t("sitePage.landing.picture.team.first"),
           t("sitePage.landing.picture.team.second"),
@@ -231,7 +227,6 @@ export function landingPageText(t: AppTranslate) {
         handoff: t("sitePage.landing.picture.team.handoff", { from: ADA.name, to: LINUS.name }),
       },
       multiplayer: {
-        /** In the order of `LANDING_MULTIPLAYER_SENDERS`. */
         messages: [
           t("sitePage.landing.picture.multiplayer.first"),
           t("sitePage.landing.picture.multiplayer.second"),
@@ -280,6 +275,10 @@ export function landingPageText(t: AppTranslate) {
       ],
       download: t("sitePage.landing.pricing.download"),
       license: t("sitePage.landing.pricing.license"),
+      eggs: {
+        smallPrint: t("sitePage.landing.pricing.eggs.smallPrint"),
+        forever: t("sitePage.landing.pricing.eggs.forever"),
+      },
     },
     teams: {
       title: t("sitePage.landing.teams.title"),
@@ -306,8 +305,15 @@ export function landingPageText(t: AppTranslate) {
         linux: downloadFor("linux"),
       } satisfies Record<DownloadPlatform, string>,
       phone,
+      chrome: {
+        description: t("sitePage.landing.download.chromeDescription"),
+        action: t("sitePage.landing.download.chromeAction"),
+      },
       pages: t("sitePage.landing.download.pages"),
+      apk: t("sitePage.landing.download.apk"),
+      intelMac: t("sitePage.marketplace.downloadFor", { platform: "Intel Mac" }),
     },
+    referral: referralPageText(t),
   };
 }
 

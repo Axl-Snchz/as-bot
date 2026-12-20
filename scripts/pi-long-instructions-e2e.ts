@@ -1,21 +1,13 @@
-// Runs the real `pi` provider driver over a fake Pi (`provider-fakes/agents/pi-instructions.ts`) to
-// check that a turn with long developer instructions reaches the CLI (#3738). The instructions go
-// to `--append-system-prompt` as a file, so the launch line stays short. Before the fix they went
-// on the command line: on Windows the `.cmd` wrapper starts through `cmd.exe`, which stops at 8191
-// characters, and the turn failed with `Pi process closed (1).` The fake logs its own command line
-// and the instructions that arrive. Cases: a turn with instructions that fill the old limit, and a
-// turn with none.
-// `bun run test:pi-long-instructions`. Writes .openbot-build/pi-long-instructions-e2e/report.json.
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AgentClient } from "../src/backend/agent-client";
 import { requireProviderDriver } from "../src/backend/provider-drivers";
+import { referenceRequest } from "./provider-fakes/api-reference";
 import { readJsonl, runTurn, startThread, stopClients } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/pi-long-instructions-e2e");
-/** Longer than the 8191-character command line of `cmd.exe`, with the rest of the launch line. */
 const INSTRUCTIONS = `You are a careful assistant.\n${"Rule for the assistant: prefer the smallest change that solves the problem. ".repeat(200)}`;
 
 interface LogEntry {
@@ -28,6 +20,7 @@ interface LogEntry {
 
 interface Report {
   passed: boolean;
+  referenceProviders: string[];
   withInstructions?: {
     reply: string;
     status: string | null;
@@ -41,14 +34,9 @@ interface Report {
 }
 
 const root = await mkdtemp(join(tmpdir(), "openbot-pi-long-instructions-e2e-"));
-const report: Report = { passed: false };
+const report: Report = { passed: false, referenceProviders: [] };
 const clients: AgentClient[] = [];
 
-/**
- * Writes the fake Pi and its launcher, and returns the launcher path. On Windows the launcher is a
- * `.cmd`, like the Pi CLI that npm installs, so the spawn goes through `cmd.exe` exactly as in the
- * bug. Elsewhere it is a shell script.
- */
 async function installFakePi(bin: string): Promise<string> {
   const fake = resolve(import.meta.dirname, "provider-fakes/agents/pi-instructions.ts");
   const env = { FAKE_LOG: join(root, "agent.jsonl"), FAKE_DIR: root };
@@ -70,13 +58,17 @@ async function installFakePi(bin: string): Promise<string> {
   return wrapper;
 }
 
-async function open(): Promise<AgentClient> {
+async function open(provider: "pi" | "inception" | "deepseek" | "openrouter" = "pi"): Promise<AgentClient> {
   const executable = await installFakePi(join(root, "bin"));
-  const client = requireProviderDriver("pi").createClient({ executable, version: "1.4.0", source: "managed" }, 10_000, {
-    apiKey: () => null,
-    customProviders: () => [],
-    mcpServers: () => [],
-  });
+  const client = requireProviderDriver(provider).createClient(
+    { executable, version: "1.4.0", source: "managed" },
+    10_000,
+    {
+      apiKey: () => (provider === "pi" ? null : "local-test-key"),
+      customProviders: () => [],
+      mcpServers: () => [],
+    },
+  );
   clients.push(client);
   client.start();
   return client;
@@ -88,7 +80,6 @@ const argvEntry = async (): Promise<LogEntry | undefined> =>
 try {
   const client = await open();
 
-  // The instructions that fill the old limit arrive as one file, and the turn runs.
   const thread = await startThread(client, {
     cwd: root,
     developerInstructions: INSTRUCTIONS,
@@ -113,7 +104,6 @@ try {
     instructionsArrived: true,
   };
 
-  // A turn without instructions still runs, and no prompt argument reaches the CLI.
   const plain = await startThread(client, { cwd: root });
   const plainTurn = await runTurn(client, plain, { text: "say ok", timeoutMs: 30_000 });
   const entries = await readJsonl<LogEntry>(join(root, "agent.jsonl"));
@@ -128,6 +118,20 @@ try {
     promptArgument: (last.promptLength ?? 0) > 0,
   };
 
+  for (const provider of ["pi", "deepseek", "inception", "openrouter"] as const) {
+    const driver = provider === "pi" ? client : await open(provider);
+    const session = await startThread(driver, { cwd: root });
+    const request = await referenceRequest(driver);
+    const result = await runTurn(driver, session, { ...request, timeoutMs: 30_000 });
+    assert.equal(result.status, "completed");
+    const next = await runTurn(driver, session, { text: "continue", timeoutMs: 30_000 });
+    assert.equal(next.status, "completed");
+    const prompts = (await readJsonl<LogEntry>(join(root, "agent.jsonl"))).filter((row) => row.event === "prompt");
+    const received = prompts.at(-2)?.text;
+    assert.ok(received?.includes(request.openBotApiReference) && received.includes(request.text));
+    assert.equal(prompts.at(-1)?.text, "continue");
+    report.referenceProviders.push(provider);
+  }
   report.passed = true;
 } catch (error) {
   report.failure = error instanceof Error ? (error.stack ?? error.message) : String(error);

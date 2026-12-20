@@ -12,6 +12,7 @@ export const messages = {
   "agentSettings.session.resetNamed": "{name} をリセット",
   "agentSettings.label": "エージェントの設定",
   "agentSettings.title": "設定",
+  "agentSettings.loadFailed": "設定を読み込めませんでした",
   "agentSettings.backToDetails": "詳細に戻る",
   "agentSettings.closeDetails": "詳細を閉じる",
   "agentSettings.backToSettings": "設定に戻る",
@@ -47,6 +48,7 @@ export const messages = {
   "agentSettings.folders.missing": "{folder} はこのコンピューター上のフォルダーではありません",
   "agentSettings.folders.limit": { other: "追加できるフォルダーは最大 {count} 個です" },
   "agentSettings.folders.browse.places": "移動",
+  "agentSettings.folders.browse.path": "フォルダのパス",
   "agentSettings.folders.browse.home": "ホームフォルダ",
   "agentSettings.folders.browse.parent": "上へ: {folder}",
   "agentSettings.folders.browse.failed": "このフォルダを開けませんでした。",
@@ -78,10 +80,11 @@ export const messages = {
   "agentSettings.backupModels.intro":
     "{name} が書き始める前に {model} が使用量の上限に達した場合、{name} はどのモデルを使うかを確認します。",
   "agentSettings.backupModels.introAutomatic":
-    "{model} が使用量の上限に達した場合、{name} は順番の中で最初に使えるモデルに切り替えます。{name} が書き始める前に {model} がプロバイダーのエラーで失敗した場合も切り替えます。",
+    "{model} が使用量または支出の上限に達した場合、{name} は順番の中で最初に使えるモデルに切り替えます。{name} が書き始める前に {model} がプロバイダーのエラーで失敗した場合も切り替えます。",
   "agentSettings.backupModels.ask": "切り替える前に確認",
   "agentSettings.backupModels.order": "順番",
   "agentSettings.backupModels.listLabel": "バックアップモデル（順番）",
+  "agentSettings.backupModels.position": "バックアップモデル {position}",
   "agentSettings.backupModels.empty": "順番は設定されていません。{name} は使えるモデルをすべて表示します。",
   "agentSettings.backupModels.add": "バックアップモデルを追加",
   "agentSettings.backupModels.moveUp": "{model} を上へ移動",
@@ -89,7 +92,9 @@ export const messages = {
   "agentSettings.backupModels.remove": "{model} を削除",
   "agentSettings.backupModels.limited": "使用量の上限に達しました · スキップ",
   "agentSettings.backupModels.unavailable": "現在使用できません · スキップ",
+  "agentSettings.backupModels.workspaceOnly": "ワークスペースのみでは使用できません · スキップ",
   "agentSettings.backupModels.withAccount": "{model} · {account}",
+  "agentSettings.backupModels.withProvider": "{model} · {provider}",
   "agentSettings.backupModels.note":
     "作業の開始後に利用上限で {name} が止まると、{name} は順序の中で最初に使えるモデルで同じ作業を続けます。上限が解除されると、またはプロバイダーのエラーから 10 分後に {model} に戻ります。",
   "agentSettings.groups.brain": "頭脳",
@@ -97,6 +102,19 @@ export const messages = {
   "agentSettings.groups.does": "実行",
   "agentSettings.groups.rules": "ルール",
   "agentSettings.saveFailed": "エージェントの設定を保存できませんでした。",
+  "agentSettings.voice.title": "声",
+  "agentSettings.voice.default": "デフォルト",
+  "agentSettings.voice.female": "女性",
+  "agentSettings.voice.male": "男性",
+  "agentSettings.voice.other": "その他",
+  "agentSettings.voice.liveFor": "{name} の音声会話",
+  "agentSettings.voice.spokenFor": "{name} の音声での返信",
+  "agentSettings.voice.liveNote": "「音声会話」の変更は次の会話から適用されます。",
+  "agentSettings.voice.list.title": "エージェントの声",
+  "agentSettings.voice.list.search": "エージェントを検索",
+  "agentSettings.voice.list.distinct": "エージェントごとに別の声にする",
+  "agentSettings.voice.list.noMatch": "一致するエージェントはありません。",
+  "agentSettings.voice.list.saveFailed": "エージェントの声を保存できませんでした。もう一度お試しください。",
 
   "agentSettings.name": "名前",
   "agentSettings.nameLabel": "エージェント名",
@@ -146,8 +164,6 @@ export const messages = {
   "agentSettings.runtime.accessLabel": "エージェントのアクセス",
   "agentSettings.runtime.busyMessage": "作業中",
   "agentSettings.runtime.busyMessageLabel": "エージェントの作業中に送るメッセージ",
-  "agentSettings.runtime.taskLimit": "並列スレッド",
-  "agentSettings.runtime.taskLimitLabel": "同時に実行するスレッド",
   "agentSettings.runtime.workingDirectory": "作業ディレクトリ",
   "agentSettings.runtime.notAvailable": "まだ利用できません",
   "agentSettings.runtime.fullAccessNote":
@@ -167,9 +183,6 @@ export const messages = {
   "agentSettings.busyMessage.steer": "方向を修正",
   "agentSettings.busyMessage.steerUnsupported":
     "{provider} は実行中のターンの方向を修正できません。作業中に送ったメッセージはキューで待ちます。",
-  "agentSettings.taskLimit.default": "デフォルト ({count})",
-  "agentSettings.taskLimit.oneTurn":
-    "{provider} は一度に1ターンずつ実行します。このエージェントのスレッドは互いに待ち合わせます。",
 
   "agentSettings.notificationLevel.title": "自分への通知",
   "agentSettings.notificationLevel.server": "サーバーの既定 ({level})",
@@ -177,13 +190,16 @@ export const messages = {
     "この設定はあなただけに適用され、すべてのデバイスで有効です。サーバーがミュート中か「なし」の場合、このエージェントも通知しません。",
 
   "agentSettings.newChat.title": "新しいチャット",
-  "agentSettings.newChat.description": "エージェントはこのチャットを忘れます。設定はそのままです。",
+  "agentSettings.newChat.description":
+    "エージェントは新しく始めますが、必要なときはこのチャットを検索できます。設定はそのままです。",
   "agentSettings.newChat.button": "開始",
   "agentSettings.newChat.confirmTitle": "{name} と新しいチャットを始めますか？",
   "agentSettings.newChat.confirmDescription":
-    "エージェントはこのチャットを忘れます。メッセージは区切り線の上に表示されたままです。指示、モデル、ツール、メモリー、ワークスペース、ブラウザーは変わりません。",
+    "エージェントは新しく始めますが、必要なときはこのチャットを検索できます。メッセージは区切り線の上に表示されたままです。指示、モデル、ツール、メモリー、ワークスペース、ブラウザーは変わりません。",
   "agentSettings.newChat.confirm": "新しいチャットを開始",
   "agentSettings.newChat.failed": "新しいチャットを始められませんでした。",
+  "agentSettings.newChat.busy":
+    "エージェントが作業中です。新しいチャットを始めるには、終わるまで待つか、停止してください。",
   "agentSettings.deleteHistory.title": "履歴を削除",
   "agentSettings.deleteHistory.description":
     "このチャットのメッセージを削除し、エージェントも忘れます。設定は残ります。",
@@ -193,6 +209,10 @@ export const messages = {
     "このチャットのすべてのメッセージとファイルをOpenBotから削除し、エージェントも忘れます。元に戻せません。サイドスレッド、指示、モデル、ツール、メモリー、ワークスペース、ブラウザーは変わりません。",
   "agentSettings.deleteHistory.confirm": "履歴を削除",
   "agentSettings.deleteHistory.failed": "履歴を削除できませんでした。",
+  "agentSettings.deleteAgent.title": "エージェントを削除",
+  "agentSettings.deleteAgent.description":
+    "エージェントとそのチャット、メモリー、ルーティン、ワークスペースが OpenBot から削除されます。",
+  "agentSettings.deleteAgent.button": "削除",
 
   "agentSettings.fullAccess.title": "このエージェントにフルアクセスを許可しますか？",
   "agentSettings.fullAccess.askTitle": "このエージェントにワークスペースの外での作業を許可しますか？",
@@ -204,6 +224,8 @@ export const messages = {
   "agentSettings.fullAccess.askConfirm": "事前に確認を使用",
 
   "agentSettings.links.usage": "使用状況",
+  "agentSettings.links.apps": "アプリ",
+  "agentSettings.links.appsScope": "すべてのエージェント",
   "agentSettings.links.memories": "メモリー",
   "agentSettings.links.memoriesCount": { other: "{count} 件保存済み" },
   "agentSettings.links.skills": "スキル",
@@ -213,6 +235,9 @@ export const messages = {
   "agentSettings.links.files": "ファイル",
   "agentSettings.links.routines": "ルーティン",
   "agentSettings.links.routinesCount": { other: "{count} 件設定済み" },
+  "agentSettings.checkIn.label": "自分から確認する",
+  "agentSettings.checkIn.routineName": "定期確認",
+  "agentSettings.checkIn.failed": "定期確認を変更できませんでした。もう一度お試しください。",
   "agentSettings.runtime.workspaceNote":
     "「ワークスペースのみ」は、書き込みをこのエージェントのワークスペース、共有フォルダー、一時フォルダーに制限します。読み取りとネットワークは引き続き使用できます。",
   "agentSettings.runtime.workspaceEnforcedCommand": "外部に書き込む必要があるコマンドは、先に確認します。",
@@ -230,6 +255,24 @@ export const messages = {
     "チャットが長くなったときに、エージェントが新しいチャットを開始できます。開始前にメモを保存します。",
   "agentSettings.quickAcknowledgement.title": "長いタスクの前に計画を表示",
   "agentSettings.quickAcknowledgement.description": "長いタスクの前に、エージェントが計画を表示します。",
+  "agentSettings.emailSendWithoutAsking.title": "確認せずにメールを送信",
+  "agentSettings.emailSendWithoutAsking.description":
+    "エージェントは確認カードなしでアカウントからメールを送信します。送信した各メールはチャットに表示されます。",
+  "agentSettings.emailSendWithoutAsking.failed": "メール設定を変更できませんでした。もう一度お試しください。",
+  "agentSettings.builtinMemory.title": "OpenBot のメモリー",
+  "agentSettings.builtinMemory.description":
+    "エージェントが自分のメモリーを保存して読み込みます。Mem0 などのメモリーアプリだけを使うにはオフにします。保存済みのメモリーは残ります。",
+  "agentSettings.memorySource.title": "メモリー",
+  "agentSettings.memorySource.openbot": "OpenBot",
+  "agentSettings.memorySource.off": "オフ",
+  "agentSettings.memorySource.account": "{name} アカウント",
+  "agentSettings.memorySource.signedIn": "サインイン済み",
+  "agentSettings.memorySource.signIn": "サインイン",
+  "agentSettings.memorySource.signingIn": "サインイン中",
+  "agentSettings.memorySource.signInTitle": "{agent} 用に {name} にサインイン",
+  "agentSettings.memorySource.signInDescription":
+    "{agent} は {name} アカウントにメモリーを保存し、そこから検索します。エージェントごとに個別にサインインします。OpenBot が保存したメモリーは残ります。",
+  "agentSettings.memorySource.readFailed": "メモリー設定を読み込めませんでした。",
   "agentSettings.browserProfile.label": "ブラウザープロファイル",
   "agentSettings.browserProfile.shared": "共有",
   "agentSettings.browserProfile.agent": "このエージェントのみ",
@@ -239,6 +282,8 @@ export const messages = {
   "agentSettings.browserProfile.manageDescription":
     "各プロファイルは専用のサインインと Cookie を保持します。変更すると、エージェントの開いているタブが閉じます。",
   "agentSettings.browserProfile.manage": "管理",
+  "agentSettings.browserProfile.movedNote":
+    "サイトへのサインインは古いプロファイルに残ります。エージェントはこれらのサイトに再度サインインする必要があります。",
   "agentSettings.runtime.workspaceEnforcedProcess":
     "{provider} のプロセス全体がサンドボックス内で実行されるため、外部への書き込みは失敗します。macOS でのみ利用できます。",
 } as const satisfies PartialTranslation<typeof source>;

@@ -18,8 +18,6 @@ import type { AvatarColor, AvatarHue } from "@openbot/contracts/ipc";
 import type { MobileTextKey } from "@openbot/i18n/mobile";
 import { Button, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import RotateCcw from "lucide-react-native/icons/rotate-ccw";
-import Shuffle from "lucide-react-native/icons/shuffle";
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { AgentColorGlow } from "@/features/agents/components/agent-color-glow";
@@ -29,10 +27,10 @@ import { type AvatarFace, avatarSeedForStyledFace, randomAvatarFace } from "@/fe
 import { haptics } from "@/shared/lib/haptics";
 import { isAndroid } from "@/shared/lib/platform";
 import { useText } from "@/shared/lib/text";
+import { RotateCcw, Shuffle } from "@/shared/ui/icons";
 import type { AgentPhotoProps } from "./agent-photo";
 
 const PREVIEW_SIZE = 144;
-// Centred on the avatar. In a sheet with a clear header it reaches up behind the header's blur.
 const GLOW_HEIGHT = 340;
 
 export const HUE_LABELS = {
@@ -58,12 +56,10 @@ const PRESET_LABELS = {
   grey: "mobile.agent.appearance.hue.grey",
 } as const satisfies Record<AvatarColorPresetId, MobileTextKey>;
 
-/** The name of a colour in an agent colour picker. */
 export function avatarColorChoiceLabel(choice: AvatarColorChoice): MobileTextKey {
   return choice.kind === "hue" ? HUE_LABELS[choice.hue] : PRESET_LABELS[choice.preset];
 }
 
-/** The `avatarHue` and `avatarColor` that a colour choice saves. Both null is the automatic colour. */
 export interface AgentColorValue {
   hue: AvatarHue | null;
   color: AvatarColor | null;
@@ -72,28 +68,21 @@ export interface AgentColorValue {
 interface AgentAppearancePickerProps extends AgentPhotoProps {
   seed: string;
   hue: AvatarHue | null;
-  /** The agent's `avatarColor`. It wins over `hue`. */
   color: AvatarColor | null;
   name: string;
   nameField: ReactNode;
   photoField?: ReactNode;
   showFaces?: boolean;
-  /** A glow in the agent colour behind the preview. */
   colorGlow?: boolean;
   disabled: boolean;
   onSeedChange: (seed: string) => void;
   onColorChange: (value: AgentColorValue) => void;
 }
 
-/** Columns of each grid, so that the rows are full: 10 shapes, 16 eyes, and 17 colours with Automatic. */
 const SHAPE_COLUMNS = 5;
 const EYES_COLUMNS = 8;
 const COLOR_COLUMNS = 9;
 
-/**
- * The avatar editor of the desktop, in the groups of a settings sheet: style, shape, eyes and colour.
- * Only the seed and the colour are saved, so each choice saves the seed that draws the face.
- */
 export function AgentAppearancePicker({
   agentId,
   serverId,
@@ -111,20 +100,13 @@ export function AgentAppearancePicker({
   onColorChange,
 }: AgentAppearancePickerProps) {
   const { t } = useText();
-  // A new agent has no ID yet. Its first seed names its faces, as the agent ID does on the desktop.
   const [firstSeed] = useState(seed);
   const faceKey = agentId ?? firstSeed;
   const targetColor = avatarHeadColor(seed, hue, color);
-  // The saved seed says plush or flat, so the desktop and this phone draw the same style.
   const style = avatarStyleForSeed(seed);
   const { shape, expression } = bloubAvatarProfile(seed, null);
   const resetSeed = useMemo(() => avatarDefaultSeed(faceKey, style), [faceKey, style]);
 
-  /**
-   * Saves a face. The automatic colour comes from the seed, so a face on the automatic colour that the
-   * new seed would colour differently keeps its colour as a chosen hue. Back on the agent's own seed, a
-   * hue that only kept the colour of that seed is automatic again. This is what the desktop does.
-   */
   const selectSeed = useCallback(
     (next: string) => {
       if (next === seed) return;
@@ -145,7 +127,6 @@ export function AgentAppearancePicker({
     },
     [expression, faceKey, selectSeed, shape, style],
   );
-  // Stable handlers let the memoized groups skip the renders of a name change.
   const selectStyle = useCallback((next: AvatarStyle) => selectFace({ style: next }), [selectFace]);
   const resetFace = useCallback(() => selectSeed(resetSeed), [resetSeed, selectSeed]);
   const shuffleFace = useCallback(
@@ -215,8 +196,7 @@ export function AgentAppearancePicker({
   );
 }
 
-/** A group of the editor: its name, actions at the end of the name, and a card, as settings groups show. */
-function AppearanceSection({
+export function AppearanceSection({
   title,
   actions,
   plain = false,
@@ -224,7 +204,6 @@ function AppearanceSection({
 }: {
   title: string;
   actions?: ReactNode;
-  /** Shows the content without the card, for a control that has its own background. */
   plain?: boolean;
   children: ReactNode;
 }) {
@@ -241,7 +220,7 @@ function AppearanceSection({
   );
 }
 
-function HeadingAction({
+export function HeadingAction({
   label,
   icon,
   disabled,
@@ -271,7 +250,6 @@ function HeadingAction({
   );
 }
 
-/** Plush or Flat, as the desktop avatar editor shows them. */
 const AvatarStyleOptions = memo(function AvatarStyleOptions({
   style,
   disabled,
@@ -302,8 +280,7 @@ const AvatarStyleOptions = memo(function AvatarStyleOptions({
   );
 });
 
-/** One choice of a grid. The selected one has a light fill that shows on the grouped card in both themes. */
-function ChoiceCell({
+export function ChoiceCell({
   columns,
   label,
   checked,
@@ -351,18 +328,15 @@ interface FaceOptionsProps {
   expression: ExpressionId;
   hue: AvatarHue | null;
   color: AvatarColor | null;
-  /** The colour of the preview. Each choice shows it, so only the shape or the eyes change. */
   shownColor: string;
   disabled: boolean;
   onSelect: (face: Partial<AvatarFace>) => void;
 }
 
-/** The hue that draws `shownColor` on a choice, when the agent has no colour of its own. */
 function choiceHue(hue: AvatarHue | null, color: AvatarColor | null, shownColor: string): AvatarHue | null {
   return color === null && hue === null ? avatarHueForColor(shownColor) : hue;
 }
 
-// Memoized so typing in the name field does not re-render every choice.
 const AvatarShapeOptions = memo(function AvatarShapeOptions({
   faceKey,
   style,
@@ -420,7 +394,6 @@ const AvatarShapeOptions = memo(function AvatarShapeOptions({
             disabled={disabled}
             onPress={() => onSelect({ shape: option })}
           >
-            {/* Android redraws each picture in software on every frame of a colour fade. */}
             <AvatarThumbnail
               seed={seeds[index] ?? faceKey}
               hue={thumbnailHue}

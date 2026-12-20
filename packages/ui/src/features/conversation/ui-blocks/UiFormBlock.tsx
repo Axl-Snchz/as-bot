@@ -1,30 +1,18 @@
 import {
   isSecretFormField,
+  UI_API_KEY_SCOPE_FIELD_ID,
   UI_BLOCK_LIMITS,
   UI_BLOCK_SUBMIT_ACTION_ID,
   type UiBlockValue,
   type UiFormField,
-  type UiFormOptionsField,
   type UiFormBlock as UiFormSpec,
 } from "@openbot/contracts/ui-blocks";
-import {
-  Button,
-  Field,
-  Input,
-  KeyRound,
-  Lock,
-  NativeSelect,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Textarea,
-} from "@openbot/ui";
-import type { JSX } from "@solidjs/web";
-import { createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
+import { sourceText } from "@openbot/i18n";
+import { Button, Field, Input, KeyRound, Lock, NativeSelect, Textarea } from "@openbot/ui";
+import { createEffect, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
 import { useText } from "../../../text";
 import { cx } from "../../../utils";
+import { bindSecretFieldFocus } from "./secret-field-focus";
 import { UiBlockCard } from "./UiBlockCard";
 import { sendUiBlockResponse, type UiBlockProps, uiBlockState } from "./ui-block-support";
 
@@ -32,13 +20,26 @@ function fieldLabel(field: UiFormField): string {
   return field.label ?? field.id;
 }
 
+const API_KEY_SCOPE_TEXTS: ReadonlySet<string> = new Set([
+  sourceText("status.agent.apiKeyScope.label"),
+  sourceText("status.agent.apiKeyScope.vault"),
+  sourceText("status.agent.apiKeyScope.agent"),
+]);
+
+function isApiKeyScopeField(spec: UiFormSpec, field: UiFormField): boolean {
+  return (
+    field.id === UI_API_KEY_SCOPE_FIELD_ID &&
+    (field.kind === "segmented" || field.kind === "select") &&
+    field.options.every((option) => API_KEY_SCOPE_TEXTS.has(option)) &&
+    spec.fields.some(isSecretFormField)
+  );
+}
+
 interface AnswerRow {
-  field: UiFormField;
-  /** Absent for a secret field: the host never keeps its value. */
+  label: string;
   value?: string;
 }
 
-/** A secret in an answered form. Always eight dots, so the card does not tell the length of the secret. */
 function HiddenValue() {
   const { t } = useText();
   return (
@@ -50,17 +51,13 @@ function HiddenValue() {
   );
 }
 
-/**
- * The answer of a form that asked for a secret: one row for each field with a value, and one for
- * each secret field, which shows as hidden.
- */
 function FormAnswerRows(props: { rows: AnswerRow[] }) {
   return (
     <dl class="ui-block-answer-rows">
       <For each={props.rows}>
         {(row) => (
           <div class="ui-block-answer-row">
-            <dt>{fieldLabel(row.field)}</dt>
+            <dt>{row.label}</dt>
             <dd>
               <Show when={row.value} fallback={<HiddenValue />}>
                 {(value) => <span class="ui-block-answer-value">{value()}</span>}
@@ -73,7 +70,6 @@ function FormAnswerRows(props: { rows: AnswerRow[] }) {
   );
 }
 
-/** The key before the title of an answered form that asked for a secret. */
 function SecretFormIcon(props: { shown: boolean }) {
   return (
     <Show when={props.shown}>
@@ -84,47 +80,8 @@ function SecretFormIcon(props: { shown: boolean }) {
   );
 }
 
-/**
- * A choice field as a small select at the start of the footer, next to the submit button. A required
- * field cannot go back to no value.
- */
-function FooterSelect(props: {
-  field: UiFormOptionsField;
-  value: string;
-  disabled: boolean;
-  invalid: boolean;
-  onChange: (value: string) => void;
-}) {
-  const { t } = useText();
-  return (
-    <Select<string>
-      class="ui-block-footer-select"
-      options={props.field.options}
-      value={props.value === "" ? null : props.value}
-      disabled={props.disabled}
-      disallowEmptySelection={props.field.required === true}
-      placeholder={props.field.required ? t("uiBlock.form.choose") : t("uiBlock.form.notSet")}
-      validationState={props.invalid ? "invalid" : "valid"}
-      sameWidth={false}
-      placement="bottom-start"
-      onChange={(value) => props.onChange(value ?? "")}
-      itemComponent={(itemProps) => <SelectItem item={itemProps.item}>{itemProps.item.rawValue}</SelectItem>}
-    >
-      <SelectTrigger aria-label={fieldLabel(props.field)} size="sm">
-        <SelectValue<string>>{(selection) => selection.selectedOption()}</SelectValue>
-      </SelectTrigger>
-      <SelectContent />
-    </Select>
-  );
-}
-
-export interface UiFormBlockProps extends UiBlockProps<UiFormSpec> {
-  /** The id of a select or segmented field that the footer shows as a small select, not the form. */
-  footerFieldId?: string | undefined;
-}
-
-export function UiFormBlock(props: UiFormBlockProps) {
-  const { t } = useText();
+export function UiFormBlock(props: UiBlockProps<UiFormSpec>) {
+  const { t, sourceText: localize } = useText();
   const formId = createUniqueId();
   const state = () => uiBlockState(props);
   const frozen = () => state().status !== "pending";
@@ -134,37 +91,43 @@ export function UiFormBlock(props: UiFormBlockProps) {
     Object.fromEntries(props.spec.fields.map((field) => [field.id, field.value ?? ""])),
   );
   const [failed, setFailed] = createSignal<ReadonlySet<string>>(new Set());
-  // The answer did not pass the block's checks, such as a date that is not a real date.
   const [rejected, setRejected] = createSignal(false);
+  const [cardElement, setCardElement] = createSignal<HTMLElement>();
+  const asksSecret = () => props.spec.fields.some(isSecretFormField);
 
-  // A frozen block shows the stored answer; an open one shows what the person has typed.
+  createEffect(
+    () => (asksSecret() && !frozen() && props.disabled !== true ? cardElement() : undefined),
+    (card) => {
+      if (!card) return;
+      return bindSecretFieldFocus(card, () =>
+        document.getElementById(formId)?.querySelector<HTMLInputElement>("input[type=password]"),
+      );
+    },
+  );
+
   const currentValue = (field: UiFormField): string => {
     const stored = frozen() ? state().response?.values?.[field.id] : undefined;
     return typeof stored === "string" ? stored : (draft()[field.id] ?? "");
   };
-  // An answered form that asked for a secret shows its answer as rows, not as disabled inputs.
   const summarized = () => state().status === "answered" && props.spec.fields.some(isSecretFormField);
+  const shownFields = () =>
+    frozen() && state().status !== "answered"
+      ? props.spec.fields.filter((field) => !isSecretFormField(field))
+      : props.spec.fields;
+  const shownText = (field: UiFormField, text: string): string =>
+    API_KEY_SCOPE_TEXTS.has(text) && isApiKeyScopeField(props.spec, field) ? localize(text) : text;
+  const shownLabel = (field: UiFormField): string => shownText(field, fieldLabel(field));
   const answerRows = (): AnswerRow[] =>
     props.spec.fields.flatMap((field): AnswerRow[] => {
-      if (isSecretFormField(field)) return [{ field }];
+      if (isSecretFormField(field)) return [{ label: shownLabel(field) }];
       const value = state().response?.values?.[field.id];
-      return typeof value === "string" && value.trim() !== "" ? [{ field, value }] : [];
+      return typeof value === "string" && value.trim() !== ""
+        ? [{ label: shownLabel(field), value: shownText(field, value) }]
+        : [];
     });
-  // The rows already show each answer, so the line under them would repeat it.
   const outcome = () => (summarized() ? undefined : state().outcome);
   const errorOf = (field: UiFormField) => (failed().has(field.id) ? t("uiBlock.form.required") : undefined);
-  const footerField = (): UiFormOptionsField | undefined =>
-    props.spec.fields.find(
-      (field): field is UiFormOptionsField =>
-        field.id === props.footerFieldId && (field.kind === "select" || field.kind === "segmented"),
-    );
-  const bodyFields = () => props.spec.fields.filter((field) => field !== footerField());
-  /** The error of the field in the footer goes to the error line of the card: the select has no room for it. */
-  const cardError = (): string | undefined => {
-    if (rejected()) return t("uiBlock.form.invalid");
-    const field = footerField();
-    return (field && errorOf(field)) ?? props.error;
-  };
+  const cardError = (): string | undefined => (rejected() ? t("uiBlock.form.invalid") : props.error);
 
   function setValue(field: UiFormField, value: string): void {
     setDraft((current) => ({ ...current, [field.id]: value }));
@@ -187,40 +150,31 @@ export function UiFormBlock(props: UiFormBlockProps) {
     setRejected(!sendUiBlockResponse(props.spec, { actionId: UI_BLOCK_SUBMIT_ACTION_ID, values }, props.onRespond));
   }
 
-  function footerSelectOrNone(): JSX.Element | undefined {
-    const field = footerField();
-    if (!field) return undefined;
-    return (
-      <FooterSelect
-        field={field}
-        value={currentValue(field)}
-        disabled={locked()}
-        invalid={errorOf(field) !== undefined}
-        onChange={(value) => setValue(field, value)}
-      />
-    );
-  }
-
   return (
     <UiBlockCard
       class={cx("ui-block-form", props.class)}
       title={props.spec.title}
-      icon={<SecretFormIcon shown={summarized()} />}
+      icon={<SecretFormIcon shown={asksSecret()} />}
       status={state().status}
       outcome={outcome()}
       busy={props.busy}
+      waiting={props.disabled !== true}
       error={cardError()}
       onSkip={props.disabled ? undefined : props.onSkip}
-      footerStart={footerSelectOrNone()}
       actions={
-        // The button is outside the form, in the footer of the card, so it names the form it sends.
         <Button type="submit" size="sm" form={formId} disabled={locked()}>
           {props.spec.submit ?? t("uiBlock.form.submit")}
         </Button>
       }
-      elementRef={props.elementRef}
+      elementRef={(element) => {
+        setCardElement(element);
+        props.elementRef?.(element);
+      }}
     >
-      <Show when={!summarized()} fallback={<FormAnswerRows rows={answerRows()} />}>
+      <Show
+        when={!summarized() && shownFields().length > 0}
+        fallback={summarized() ? <FormAnswerRows rows={answerRows()} /> : undefined}
+      >
         <form
           id={formId}
           class="ui-block-form-fields"
@@ -230,14 +184,14 @@ export function UiFormBlock(props: UiFormBlockProps) {
             submit();
           }}
         >
-          <For each={bodyFields()}>
+          <For each={shownFields()}>
             {(field) => (
               <Switch>
                 <Match when={field.kind === "segmented" ? field : undefined}>
                   {(segmented) => (
                     <fieldset class="ui-block-field" data-invalid={errorOf(field) ? "" : undefined}>
                       <legend class="ui-block-field-label">
-                        {fieldLabel(field)}
+                        {shownLabel(field)}
                         <Show when={field.required}>
                           <span class="ui-block-required" aria-hidden="true">
                             *
@@ -258,7 +212,7 @@ export function UiFormBlock(props: UiFormBlockProps) {
                                 setValue(field, currentValue(field) === option && field.required !== true ? "" : option)
                               }
                             >
-                              {option}
+                              {shownText(field, option)}
                             </Button>
                           )}
                         </For>
@@ -274,7 +228,7 @@ export function UiFormBlock(props: UiFormBlockProps) {
                   )}
                 </Match>
                 <Match when={true}>
-                  <Field label={fieldLabel(field)} required={field.required === true} error={errorOf(field)}>
+                  <Field label={shownLabel(field)} required={field.required === true} error={errorOf(field)}>
                     <Switch>
                       <Match when={field.kind === "textarea"}>
                         <Textarea
@@ -295,7 +249,9 @@ export function UiFormBlock(props: UiFormBlockProps) {
                             <option value="">
                               {field.required ? t("uiBlock.form.choose") : t("uiBlock.form.notSet")}
                             </option>
-                            <For each={select().options}>{(option) => <option value={option}>{option}</option>}</For>
+                            <For each={select().options}>
+                              {(option) => <option value={option}>{shownText(field, option)}</option>}
+                            </For>
                           </NativeSelect>
                         )}
                       </Match>

@@ -85,6 +85,17 @@ export const messages = {
   "connector.github.disconnectEffectKeptHost": "تبقى الدردشات والملفات وذاكرة الوكلاء على {host}.",
   "connector.github.keepConnected": "إبقاء الاتصال",
   "connector.github.close": "إغلاق",
+  "connector.github.accountsTitle": "الحسابات",
+  "connector.github.accountsDescription": "يستخدم الوكلاء الحساب الذي يصل إلى كل مستودع. الحساب الأول هو الافتراضي.",
+  "connector.github.addAccount": "إضافة حساب",
+  "connector.github.addAccountHint": "فُتح GitHub في متصفحك. سجّل الدخول هناك بالحساب الذي تريد إضافته، ثم اكتب الرمز.",
+  "connector.github.removeAccount": "إزالة",
+  "connector.github.removeAccountLabel": "إزالة @{login}",
+  "connector.github.removeAccountConfirmTitle": "إزالة @{login}؟",
+  "connector.github.removeAccountConfirmDescription":
+    "يفقد الوكلاء المستودعات التي يصل إليها @{login} فقط. تبقى حسابات GitHub الأخرى متصلة.",
+  "connector.github.disconnectAllDescription": "يزيل قطع الاتصال كل حسابات GitHub من هذا الحاسوب.",
+  "connector.github.disconnectAllDescriptionHost": "يزيل قطع الاتصال كل حسابات GitHub من {host}.",
   "connector.dangerZone": "منطقة الخطر",
   "connector.statusUnknown": "غير معروف",
   "connector.readFailed": "تعذّر على OpenBot قراءة حالة هذا الاتصال.",
@@ -316,12 +327,13 @@ export const messages = {
   "connector.telegram.chatsTitle": "الدردشات",
   "connector.telegram.groupDescription": "يذكر الأشخاص البوت أو يردّون على رسائله.",
   "connector.telegram.directDescription": "تذهب كل رسالة في هذه الدردشة إلى Telegram Orchestrator.",
-  "connector.telegram.helpRemoved": "لم يعد بوت OpenBot في هذه الدردشة. اقطع اتصال الدردشة، ثم أضف البوت مرة أخرى.",
+  "connector.telegram.helpRemoved": "أُزيل البوت، أو أصبحت المجموعة مجموعة خارقة. اربطها مجددًا عبر “ربط دردشة”.",
   "connector.telegram.helpRelayUnavailable":
     "لا يستطيع OpenBot استقبال رسائل Telegram على هذا الحاسوب. سجّل الدخول، وأعطِ هذا الحاسوب اسمًا في إعدادات الخادم، وأبقِ OpenBot مفتوحًا.",
   "connector.telegram.helpRelayUnavailableHost":
     "لا يستطيع OpenBot على {host} استقبال رسائل Telegram. على {host}، سجّل الدخول، وأعطِ الخادم اسمًا في إعدادات الخادم، وأبقِ OpenBot مفتوحًا.",
   "connector.telegram.helpError": "لا يستطيع OpenBot الوصول إلى هذه الدردشة. أعد الربط، أو اقطع اتصال الدردشة.",
+  "connector.telegram.helpNotLinked": 'هذه الدردشة غير مرتبطة بهذا الخادم. اختر "إعادة الربط" لربطها.',
   "connector.telegram.retryAt": "طلب Telegram من OpenBot الانتظار. سيحاول مرة أخرى في {time}.",
   "connector.telegram.pause": "إيقاف مؤقت",
   "connector.telegram.resume": "استئناف",
@@ -407,11 +419,13 @@ export const messages = {
   "connector.whatsapp.numbersTitle": "الأرقام",
   "connector.whatsapp.linkNumber": "ربط رقم",
   "connector.whatsapp.ownNumberNote": "تصل دردشة «مراسلة نفسك» والأشخاص الذين تسمح لهم إلى OpenBot.",
-  "connector.whatsapp.dedicatedNote": "يصل الأشخاص الذين تسمح لهم إلى OpenBot. يحصل الآخرون على رمز ليعطوه لك.",
+  "connector.whatsapp.dedicatedNote":
+    "تصل دردشة «مراسلة نفسك» والأشخاص الذين تسمح لهم إلى OpenBot. يحصل الآخرون على رمز ليعطوه لك.",
   "connector.whatsapp.helpLoggedOut": "أزال WhatsApp هذا الحاسوب من الأجهزة المرتبطة. اربط الرقم مرة أخرى.",
   "connector.whatsapp.helpLoggedOutHost": "أزال WhatsApp هذا الخادم من الأجهزة المرتبطة. اربط الرقم مرة أخرى.",
   "connector.whatsapp.helpError":
     "لا يستطيع OpenBot الوصول إلى WhatsApp على هذا الرقم. أعد الربط، أو اقطع اتصال الرقم.",
+  "connector.whatsapp.helpKeysUnreadable": "لا يستطيع OpenBot قراءة المفاتيح المحفوظة لهذا الرقم. اربط الرقم مرة أخرى.",
   "connector.whatsapp.retryAt": "طلب WhatsApp من OpenBot الانتظار. سيحاول مرة أخرى في {time}.",
   "connector.whatsapp.pause": "إيقاف مؤقت",
   "connector.whatsapp.resume": "استئناف",
@@ -426,7 +440,13 @@ export const messages = {
   "connector.whatsapp.rowAction": "{action}: {name}",
   "connector.whatsapp.ownNumber": "رقم شخصي",
   "connector.whatsapp.ownNumberDescription":
-    "يمكن فقط لدردشة «مراسلة نفسك» والأشخاص الذين تسمح لهم المراسلة. أوقف هذا الخيار لرقم مخصص لـ OpenBot فقط.",
+    "يمكن فقط لدردشة «مراسلة نفسك» والأشخاص الذين تسمح لهم المراسلة. لا يتلقى الآخرون أي رد. عند إيقافه، يرد OpenBot على الأشخاص غير المعروفين برمز.",
+  "connector.whatsapp.workingMessage": "رسالة «جارٍ العمل على ذلك…»",
+  "connector.whatsapp.workingMessageDescription":
+    "يرسلها OpenBot أثناء عمل الوكيل، ثم يستبدلها بالإجابة. ويرسل أيضًا رسالة انتظار عندما ينتظر طلبٌ طلبًا سابقًا. تصل هذه الرسائل إلى دردشة «مراسلة نفسك» فقط، ولا تصل إلى الدردشات والمجموعات الأخرى. أوقفها لإرسال الإجابة فقط.",
+  "connector.whatsapp.statusReactions": "تفاعلات الحالة",
+  "connector.whatsapp.statusReactionsDescription":
+    "يتفاعل OpenBot بـ 👀 عند وصول رسالة، وبـ ✅ عندما تصبح الإجابة جاهزة. أوقفها لعدم إرسال أي تفاعلات.",
   "connector.whatsapp.orchestratorTitle": "WhatsApp Orchestrator",
   "connector.whatsapp.orchestratorDescription":
     "يستقبل هذا الوكيل الرسائل الموجّهة إلى OpenBot من كل أرقامك المرتبطة. يجيب بنفسه عن الرسائل القصيرة، ويسند الأعمال الأخرى إلى الوكيل المناسب، ويجيب في WhatsApp.",
@@ -440,9 +460,11 @@ export const messages = {
   "connector.whatsapp.connectDescriptionHost": "اختر الرقم، ثم اربط هذا الخادم من WhatsApp على هاتفك.",
   "connector.whatsapp.kindLabel": "الرقم",
   "connector.whatsapp.kindPersonal": "رقمي الشخصي",
-  "connector.whatsapp.kindPersonalDescription": "يجيب OpenBot فقط عن دردشة «مراسلة نفسك» والأشخاص الذين تسمح لهم.",
+  "connector.whatsapp.kindPersonalDescription":
+    "يجيب OpenBot فقط عن دردشة «مراسلة نفسك» والأشخاص الذين تسمح لهم. لا يتلقى الآخرون أي رد.",
   "connector.whatsapp.kindDedicated": "رقم مخصص لـ OpenBot فقط",
-  "connector.whatsapp.kindDedicatedDescription": "يحصل الأشخاص غير المعروفين على رمز ليعطوه لك. توافق عليهم هنا.",
+  "connector.whatsapp.kindDedicatedDescription":
+    "يرد OpenBot من هذا الرقم على كل شخص غير معروف برمز ليعطيه لك. توافق عليهم هنا.",
   "connector.whatsapp.methodLabel": "طريقة الربط",
   "connector.whatsapp.methodQr": "رمز QR",
   "connector.whatsapp.methodCode": "رمز الإقران",
@@ -494,6 +516,11 @@ export const messages = {
   "connector.whatsapp.sendersLimit": "يمكن لرقم واحد أن يسمح بما يصل إلى {count} من جهات الاتصال والمجموعات.",
   "connector.whatsapp.senderGroup": "مجموعة",
   "connector.whatsapp.removeSender": "إزالة",
+  "connector.whatsapp.senderAccess": "صلاحية {name}",
+  "connector.whatsapp.senderReplies": "يمكنه إسناد العمل",
+  "connector.whatsapp.senderReadOnly": "للقراءة فقط",
+  "connector.whatsapp.senderMentions": "الإشارات فقط",
+  "connector.whatsapp.senderEveryMessage": "كل رسالة",
   "connector.whatsapp.addContact": "إضافة جهة اتصال",
   "connector.whatsapp.addGroup": "إضافة مجموعة",
   "connector.whatsapp.contactTitle": "إضافة جهة اتصال",
@@ -502,7 +529,8 @@ export const messages = {
   "connector.whatsapp.contactNameDescription": "اختياري. إذا تُرك فارغًا، تعرض القائمة رقم الهاتف.",
   "connector.whatsapp.add": "إضافة",
   "connector.whatsapp.groupTitle": "إضافة مجموعة",
-  "connector.whatsapp.groupDescription": "يمكن للأشخاص في هذه المجموعة إسناد أعمال إلى وكلائك.",
+  "connector.whatsapp.groupDescription":
+    "يمكن للأشخاص في هذه المجموعة إسناد أعمال إلى وكلائك عندما يذكرون الرقم أو يردّون على رسائله.",
   "connector.whatsapp.groupSearch": "بحث في المجموعات",
   "connector.whatsapp.groupsLoading": "جارٍ قراءة المجموعات…",
   "connector.whatsapp.groupsLoadFailed": "تعذّرت قراءة المجموعات على OpenBot",
@@ -511,11 +539,13 @@ export const messages = {
   "connector.whatsapp.groupAdded": "تمت الإضافة",
   "connector.whatsapp.requestsTitle": "طلبات {number}",
   "connector.whatsapp.requestsDescription":
-    "كتب هؤلاء الأشخاص إلى الرقم وحصلوا على رمز. وافق على شخص فقط إذا أعطاك الرمز نفسه.",
+    "كتب هؤلاء الأشخاص إلى الرقم وحصلوا على رمز. وافق على شخص فقط إذا أعطاك الرمز نفسه. إذا رفضت طلبًا، يمكن للشخص أن يكتب مرة أخرى ليحصل على رمز جديد.",
   "connector.whatsapp.requestsEmpty": "لا توجد طلبات.",
   "connector.whatsapp.requestDetail": "الرمز {code} · {number}",
   "connector.whatsapp.approve": "موافقة",
   "connector.whatsapp.deny": "رفض",
+  "connector.whatsapp.deniedToast": "تم رفض طلب {name}",
+  "connector.whatsapp.deniedToastDetail": "إذا كتب هذا الشخص مرة أخرى، فسيظهر هنا طلب جديد.",
   "connector.onePassword.title": "1Password",
   "connector.onePassword.description":
     "شارك خزنة 1Password مخصّصة مع OpenBot عبر حساب خدمة، ليتمكن الوكلاء من تسجيل الدخول إلى المواقع في متصفح OpenBot.",
@@ -659,8 +689,9 @@ export const messages = {
   "connector.protonPass.expiredDescription":
     "لا يستطيع الوكلاء تسجيل الدخول ببيانات الدخول المشتركة حتى تسجّل الدخول مرة أخرى.",
   "connector.protonPass.reconnect": "إعادة الاتصال",
-  "connector.protonPass.planTitle": "يحتاج Proton Pass إلى خطة مدفوعة",
-  "connector.protonPass.planDescription": "تعمل Proton Pass CLI مع خطة Proton مدفوعة فقط. غيّر خطتك، ثم اتصل مرة أخرى.",
+  "connector.protonPass.planTitle": "يحتاج Proton Pass إلى خطة تتضمن Pass Plus",
+  "connector.protonPass.planDescription":
+    "تحتاج Proton Pass CLI إلى خطة Proton تتضمن Pass Plus. لا تتضمنها الخطط المدفوعة الأخرى، مثل Mail Plus. غيّر خطتك، ثم اتصل مرة أخرى.",
   "connector.protonPass.vaultTitle": "الخزنة المشتركة",
   "connector.protonPass.vaultDescription":
     "يستطيع الوكلاء تسجيل الدخول ببيانات الدخول في هذه الخزنة. انقل بيانات دخول إليها لمشاركتها.",

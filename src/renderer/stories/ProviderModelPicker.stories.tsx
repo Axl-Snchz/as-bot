@@ -1,4 +1,3 @@
-import { type AgentStatus, DEFAULT_PROVIDER_ACCOUNT_ID } from "@openbot/contracts/ipc";
 import { ProviderModelPicker } from "@openbot/ui/components/ProviderModelPicker";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
@@ -26,7 +25,6 @@ export const Pill: Story = {
   args: { reasoningEffort: "medium", onReasoningEffortChange: fn() },
 };
 
-/** A Claude model with every effort level. */
 export const AllEffortLevels: Story = {
   args: {
     provider: "claude",
@@ -41,6 +39,65 @@ export const AllEffortLevels: Story = {
   },
 };
 
+export const CodexPersistent: Story = {
+  args: { value: "gpt-6.3-astra", reasoningEffort: "persistent", onReasoningEffortChange: fn() },
+};
+
+export const LimitedEffort: Story = {
+  args: {
+    provider: "claude",
+    value: "claude-opus-5-5",
+    modelOptions: STORY_MODELS.map((model) =>
+      model.id === "claude-opus-5-5" ? { ...model, supportedReasoningEfforts: ["low", "medium"] } : model,
+    ),
+    reasoningEffort: "medium",
+    onReasoningEffortChange: fn(),
+  },
+};
+
+export const Ultrafast: Story = {
+  args: {
+    value: "gpt-5.6-sol",
+    reasoningEffort: "high",
+    onReasoningEffortChange: fn(),
+    fastMode: true,
+    ultrafast: true,
+    onFastModeChange: fn(),
+  },
+};
+
+const openRouterModel = (id: string, name: string, speeds: "" | "fast" | "ultrafast") => ({
+  provider: "openrouter" as const,
+  id,
+  name,
+  description: "",
+  defaultReasoningEffort: "high" as const,
+  supportedReasoningEfforts: ["low" as const, "medium" as const, "high" as const],
+  ...(speeds ? { fastServiceTier: "fast" } : {}),
+  ...(speeds === "ultrafast" ? { ultrafastServiceTier: "ultrafast" } : {}),
+});
+
+export const OpenRouterSpeed: Story = {
+  args: {
+    provider: "openrouter",
+    value: "deepseek/deepseek-v4.1-flash-1214",
+    agentStatus: {
+      ...STORY_AGENT_STATUS,
+      providers: [{ id: "openrouter", state: "available", version: "1.10.0", message: null, email: null }],
+    },
+    modelOptions: [
+      openRouterModel("deepseek/deepseek-v4.1-flash-1214", "DeepSeek: DeepSeek V4.1 Flash (1214)", "ultrafast"),
+      openRouterModel("deepseek/deepseek-v4-pro", "DeepSeek: DeepSeek V4 Pro", "fast"),
+      openRouterModel("anthropic/claude-sonnet-5.5", "Anthropic: Claude Sonnet 5.5", ""),
+    ],
+    reasoningEffort: "high",
+    onReasoningEffortChange: fn(),
+    fastMode: true,
+    ultrafast: true,
+    onFastModeChange: fn(),
+  },
+};
+
 export const Field: Story = {
   args: { variant: "field", label: "Model" },
 };
@@ -49,7 +106,6 @@ export const Disabled: Story = {
   args: { disabled: true, disabledReason: "Choose a provider first." },
 };
 
-/** Providers that cannot run stay off the rail. The agent's own provider stays, with its message. */
 export const UnavailableProvidersOpen: Story = {
   args: {
     modelOptions: STORY_MODELS.filter((model) => model.provider === "claude"),
@@ -69,7 +125,6 @@ export const UnavailableProvidersOpen: Story = {
   },
 };
 
-/** Signed-out providers stay off the rail, and the plus opens the settings. */
 export const ConnectedProvidersOnly: Story = {
   args: {
     onManageProviders: fn(),
@@ -204,7 +259,6 @@ const customProviders = [
   },
 ];
 
-/** Nothing configured: the Custom tab is the one entry point, so it must not be a dead end. */
 export const CustomTabEmpty: Story = {
   args: {
     provider: "opencode",
@@ -232,7 +286,72 @@ export const CustomTabWithModels: Story = {
   },
 };
 
-/** The same catalog on the OpenCode tab, which must not list the two custom endpoints again. */
+export const CustomTabPending: Story = {
+  args: {
+    provider: "opencode",
+    value: "opencode/example",
+    agentStatus: { ...STORY_AGENT_STATUS, providers: [{ ...openCodeStatus.providers[0], endpointsPending: true }] },
+    customProviders,
+    onAddCustomProvider: fn(),
+    onManageProviders: fn(),
+    modelOptions: openCodeCatalog([["opencode/example", "OpenCode Zen/Example"]]),
+  },
+};
+
+export const CustomTabUnlisted: Story = {
+  args: {
+    ...CustomTabPending.args,
+    agentStatus: { ...STORY_AGENT_STATUS, providers: [{ ...openCodeStatus.providers[0], endpointsPending: false }] },
+  },
+};
+
+const qwenCodeAgent = {
+  id: "qwen-code",
+  name: "Qwen Code",
+  command: "qwen",
+  args: ["--acp"],
+  envNames: [],
+  resolvedCommand: "/usr/local/bin/qwen",
+};
+
+const qwenCodeModel = {
+  provider: "acp" as const,
+  id: "qwen-code/default",
+  name: "Qwen Code/Default",
+  description: "Custom agent model",
+  defaultReasoningEffort: "medium" as const,
+  supportedReasoningEfforts: ["medium" as const],
+};
+
+const acpStatus = { id: "acp" as const, state: "available" as const, version: null, message: null };
+
+export const CustomTabUnlistedWithAgent: Story = {
+  args: {
+    provider: "acp",
+    value: "qwen-code/default",
+    agentStatus: {
+      ...STORY_AGENT_STATUS,
+      providers: [{ ...openCodeStatus.providers[0], endpointsPending: false }, acpStatus],
+    },
+    customProviders,
+    customAgents: [qwenCodeAgent],
+    onManageProviders: fn(),
+    modelOptions: [qwenCodeModel],
+  },
+};
+
+export const CustomTabOpenCodeMissingWithAgent: Story = {
+  args: {
+    ...CustomTabUnlistedWithAgent.args,
+    agentStatus: {
+      ...STORY_AGENT_STATUS,
+      providers: [{ id: "opencode", state: "not-installed", version: null, message: null }, acpStatus],
+    },
+    runtimeStatuses: { opencode: { phase: "not-downloaded", progress: null, message: null, version: null } },
+    onDownloadProvider: fn(),
+  },
+};
+
 export const OpenCodeTabExcludesCustom: Story = {
   args: {
     ...CustomTabWithModels.args,
@@ -240,7 +359,6 @@ export const OpenCodeTabExcludesCustom: Story = {
   },
 };
 
-/** Three days from when the story loads, so the window has not ended yet. */
 const spentWeekResetsAt = Math.floor(Date.now() / 1_000) + 3 * 24 * 60 * 60;
 
 const usageLimitArgs: Parameters<typeof ProviderModelPicker>[0] = {
@@ -265,204 +383,36 @@ const usageLimitArgs: Parameters<typeof ProviderModelPicker>[0] = {
   },
 };
 
-const copilotModelOptions = [
-  ...STORY_MODELS,
-  {
-    provider: "copilot" as const,
-    id: "copilot-ready/github-copilot/gpt-5",
-    name: "GitHub Copilot/GPT-5",
-    description: "Copilot model",
-    defaultReasoningEffort: "medium" as const,
-    supportedReasoningEfforts: ["medium" as const],
-  },
-];
-
-const statusWithCopilotAvailable: AgentStatus = {
-  ...STORY_AGENT_STATUS,
-  providers: [
-    ...(STORY_AGENT_STATUS.providers ?? []),
-    { id: "copilot", state: "available", version: "1.0.107", message: null },
-  ],
-};
-
-const statusWithCopilotSignedOut: AgentStatus = {
-  ...statusWithCopilotAvailable,
-  providers: (statusWithCopilotAvailable.providers ?? []).map((provider) =>
-    provider.id === "copilot" ? { ...provider, state: "sign-in-required" as const, version: null } : provider,
-  ),
-};
-
-/**
- * The Claude weekly window is spent: a chip beside the provider name gives the window and its reset.
- * The rows and the tab show no mark; their names tell a screen reader. Codex has quota left.
- */
 export const UsageLimitReached: Story = { render: () => <ProviderModelPicker {...usageLimitArgs} /> };
 
-export const UsagePreviewBuiltInWarning: Story = {
-  args: {
-    ...usageLimitArgs,
-    accountUsage: {
-      limits: [
-        {
-          id: "claude",
-          primary: { usedPercent: 88, windowDurationMins: 300, resetsAt: spentWeekResetsAt - 2 * 24 * 60 * 60 },
-          secondary: { usedPercent: 94, windowDurationMins: 10_080, resetsAt: spentWeekResetsAt },
-        },
-      ],
-    },
-  },
-};
+const codexOllamaModels = ["gemma4:latest", "qwen3.6:latest", "glm-5.2:cloud", "kimi-k2.7-code:cloud"].map((id) => ({
+  provider: "codex" as const,
+  id,
+  name: id,
+  description: "Codex model discovered from the local CLI.",
+  defaultReasoningEffort: "medium" as const,
+  supportedReasoningEfforts: ["medium" as const],
+}));
 
-export const UsagePreviewNoData: Story = {
-  args: {
-    ...usageLimitArgs,
-    accountUsage: { limits: [] },
-  },
-};
-
-export const UsagePreviewCopilotCustomAgent: Story = {
-  args: {
-    ...CustomTabWithModels.args,
-    provider: "opencode",
-    value: "studio-local/qwen3-coder:30b",
-    customAgentUsage: [
-      {
-        id: "copilot-local",
-        name: "Copilot",
-        providerLogo: "copilot",
-        quota: { state: "ready", remainingPercent: 21, tone: "warning", resetAtMs: Date.now() + 7 * 86_400_000 },
-      },
-      {
-        id: "copilot-no-data",
-        name: "Copilot Experimental",
-        providerLogo: "copilot",
-        quota: { state: "no-data" },
-      },
-      {
-        id: "copilot-secondary",
-        name: "Copilot Secondary",
-        providerLogo: "copilot",
-        quota: { state: "ready", remainingPercent: 4, tone: "critical", resetAtMs: Date.now() + 3 * 86_400_000 },
-      },
-    ],
-  },
-};
-
-export const UsagePreviewCopilotBuiltInPreferred: Story = {
-  args: {
-    ...UsagePreviewCopilotCustomAgent.args,
-    modelOptions: copilotModelOptions,
-    agentStatus: statusWithCopilotAvailable,
-    accountUsage: {
-      limits: [
-        {
-          id: "copilot",
-          primary: {
-            usedPercent: 41,
-            windowDurationMins: 43_200,
-            resetsAt: Math.floor(Date.now() / 1_000) + 16 * 86_400,
-          },
-          secondary: null,
-        },
-      ],
-    },
-  },
-};
-
-export const UsagePreviewCopilotFallbackSignedOut: Story = {
-  args: {
-    ...UsagePreviewCopilotCustomAgent.args,
-    modelOptions: copilotModelOptions,
-    agentStatus: statusWithCopilotSignedOut,
-    accountUsage: {
-      limits: [
-        {
-          id: "copilot",
-          primary: {
-            usedPercent: 41,
-            windowDurationMins: 43_200,
-            resetsAt: Math.floor(Date.now() / 1_000) + 16 * 86_400,
-          },
-          secondary: null,
-        },
-      ],
-    },
-  },
-};
-
-export const UsagePreviewCopilotNeutralNoData: Story = {
-  args: {
-    ...UsagePreviewCopilotCustomAgent.args,
-    modelOptions: copilotModelOptions,
-    agentStatus: statusWithCopilotAvailable,
-    accountUsage: { limits: [] },
-  },
-};
-
-const codexAccountsStatus: AgentStatus = {
+const codexStatusWithSource = (modelSource: { kind: "provider"; name: string } | { kind: "catalog" }) => ({
   ...STORY_AGENT_STATUS,
   providers: STORY_AGENT_STATUS.providers?.map((provider) =>
-    provider.id === "codex"
-      ? {
-          ...provider,
-          accounts: [
-            {
-              id: DEFAULT_PROVIDER_ACCOUNT_ID,
-              label: null,
-              email: "owner@example.com",
-              state: "connected",
-              message: null,
-            },
-            { id: "a1111111111111111", label: "Work", email: "work@example.com", state: "connected", message: null },
-          ],
-        }
-      : provider,
+    provider.id === "codex" ? { ...provider, modelSource } : provider,
   ),
-};
+});
 
-/**
- * Two Codex accounts, each with a 5-hour and a weekly window. The panel header names the account, so
- * each preview shows bars, amounts left and resets, and the names only tell apart the rows of a tab.
- */
-export const UsagePreviewMultipleAccounts: Story = {
+export const CodexModelProviderSource: Story = {
   args: {
-    ...args,
-    agentStatus: codexAccountsStatus,
-    accountChoice: true,
-    accountUsage: {
-      limits: [
-        {
-          id: "codex",
-          primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: spentWeekResetsAt - 2 * 24 * 60 * 60 },
-          secondary: { usedPercent: 45, windowDurationMins: 10_080, resetsAt: spentWeekResetsAt + 2 * 24 * 60 * 60 },
-        },
-        {
-          id: "codex",
-          accountId: "a1111111111111111",
-          primary: { usedPercent: 92, windowDurationMins: 300, resetsAt: spentWeekResetsAt - 2 * 24 * 60 * 60 },
-          secondary: { usedPercent: 81, windowDurationMins: 10_080, resetsAt: spentWeekResetsAt + 2 * 24 * 60 * 60 },
-        },
-      ],
-    },
+    value: "gemma4:latest",
+    modelOptions: [...codexOllamaModels, ...STORY_MODELS.filter((model) => model.provider !== "codex")],
+    agentStatus: codexStatusWithSource({ kind: "provider", name: "Ollama" }),
   },
 };
 
-/** Resets 12 days and 23 hours out: the longest countdown the picker shows, which must not cut off. */
-export const UsagePreviewLongReset: Story = {
+export const CodexModelCatalogSource: Story = {
   args: {
-    ...args,
-    accountUsage: {
-      limits: [
-        {
-          id: "codex",
-          primary: null,
-          secondary: {
-            usedPercent: 60,
-            windowDurationMins: 10_080,
-            resetsAt: Math.floor(Date.now() / 1_000) + (12 * 24 + 23) * 60 * 60,
-          },
-        },
-      ],
-    },
+    value: "gemma4:latest",
+    modelOptions: [...codexOllamaModels, ...STORY_MODELS.filter((model) => model.provider !== "codex")],
+    agentStatus: codexStatusWithSource({ kind: "catalog" }),
   },
 };

@@ -2,8 +2,6 @@ import { GlassView } from "expo-glass-effect";
 import { router, useLocalSearchParams } from "expo-router";
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import ArrowLeft from "lucide-react-native/icons/arrow-left";
-import Ellipsis from "lucide-react-native/icons/ellipsis";
 import { useEffect, useState } from "react";
 import { ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,22 +17,17 @@ import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
 import { MIRROR_IN_RTL } from "@/shared/lib/text-direction";
 import { useLiquidGlass } from "@/shared/lib/use-liquid-glass";
+import { ArrowLeft, Ellipsis } from "@/shared/ui/icons";
 
-/** The floating header: its buttons are 48 points high, 8 points under the safe area, as in the chat. */
 const HEADER_OFFSET = 8;
 const HEADER_HEIGHT = 48;
 const PADDING = 16;
 const GAP = 4;
 
-/**
- * Every image of one message, from the count under its stack. A tap opens the viewer on an image;
- * the menu saves all of them to Photos or shares all of them at once.
- */
 export function ImageGalleryScreen() {
   const { galleryId } = useLocalSearchParams<{ galleryId: string }>();
   const entry = imageGallery(galleryId);
 
-  // The galleries are kept in memory only, so a screen restored after a restart has nothing to show.
   useEffect(() => {
     if (!entry && router.canGoBack()) router.back();
   }, [entry]);
@@ -60,7 +53,6 @@ function GalleryContent({ entry }: { entry: ImageGalleryEntry }) {
     image: saved ? "checkmark" : "square.and.arrow.down",
     attributes: { disabled: files.busy || saved },
   };
-  // An SVG stays out of the photo library, so a gallery of SVG files only has Share.
   const actions: MenuAction[] = [
     ...(entry.images.some(savesToPhotos) ? [save] : []),
     {
@@ -109,7 +101,7 @@ function GalleryContent({ entry }: { entry: ImageGalleryEntry }) {
               router.back();
             }}
           >
-            <ArrowLeft color={String(foreground)} size={24} strokeWidth={2} style={MIRROR_IN_RTL} />
+            <ArrowLeft color={String(foreground)} size={24} style={MIRROR_IN_RTL} />
           </ChatGlassIconButton>
           <View className="min-w-0 flex-1 flex-row justify-center" pointerEvents="none">
             <GlassView
@@ -160,7 +152,7 @@ function GalleryContent({ entry }: { entry: ImageGalleryEntry }) {
                 accessibilityState={{ busy: files.busy }}
                 className="flex-1 items-center justify-center"
               >
-                <Ellipsis color={String(foreground)} size={24} strokeWidth={2} />
+                <Ellipsis color={String(foreground)} size={24} />
               </View>
             </GlassView>
           </MenuView>

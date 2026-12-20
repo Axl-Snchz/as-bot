@@ -5,7 +5,6 @@ import type {
   MarketplacePluginServer,
 } from "@openbot/ui/features/settings/marketplace-plugins";
 
-/** The keys of one catalog listing's text. Apps and prompts go by their catalog id. */
 interface PluginTextKeys {
   tagline: AppTextKey;
   description: AppTextKey;
@@ -13,14 +12,19 @@ interface PluginTextKeys {
   prompts: Readonly<Record<string, AppTextKey>>;
 }
 
-/**
- * The text keys of each catalog listing, by slug.
- *
- * `marketplace-plugin-catalog.ts` is generated from `marketplace/plugin-catalog/`, and its English
- * is also what the auth API sends, so the catalog keeps its English and the screen maps a slug to
- * keys here. A listing that is not here shows its catalog text.
- */
 const PLUGIN_TEXT = {
+  "t3-code": {
+    tagline: "marketplace.plugin.t3Code.tagline",
+    description: "marketplace.plugin.t3Code.description",
+    apps: {
+      "app-t3-code-mcp": "marketplace.plugin.t3Code.app",
+    },
+    prompts: {
+      "prompt-launch": "marketplace.plugin.t3Code.prompt.launch",
+      "prompt-wait": "marketplace.plugin.t3Code.prompt.wait",
+      "prompt-list": "marketplace.plugin.t3Code.prompt.list",
+    },
+  },
   aave: {
     tagline: "marketplace.plugin.aave.tagline",
     description: "marketplace.plugin.aave.description",
@@ -81,6 +85,30 @@ const PLUGIN_TEXT = {
       "prompt-save-note": "marketplace.plugin.cobrain.prompt.saveNote",
     },
   },
+  honcho: {
+    tagline: "marketplace.plugin.honcho.tagline",
+    description: "marketplace.plugin.honcho.description",
+    apps: {
+      "app-honcho-mcp": "marketplace.plugin.honcho.app",
+    },
+    prompts: {
+      "prompt-recall": "marketplace.plugin.honcho.prompt.recall",
+      "prompt-save": "marketplace.plugin.honcho.prompt.save",
+      "prompt-preferences": "marketplace.plugin.honcho.prompt.preferences",
+    },
+  },
+  hindsight: {
+    tagline: "marketplace.plugin.hindsight.tagline",
+    description: "marketplace.plugin.hindsight.description",
+    apps: {
+      "app-hindsight-mcp": "marketplace.plugin.hindsight.app",
+    },
+    prompts: {
+      "prompt-recall": "marketplace.plugin.hindsight.prompt.recall",
+      "prompt-retain": "marketplace.plugin.hindsight.prompt.retain",
+      "prompt-reflect": "marketplace.plugin.hindsight.prompt.reflect",
+    },
+  },
   figma: {
     tagline: "marketplace.plugin.figma.tagline",
     description: "marketplace.plugin.figma.description",
@@ -115,6 +143,18 @@ const PLUGIN_TEXT = {
       "prompt-credits": "marketplace.plugin.higgsfield.prompt.credits",
       "prompt-product-shot": "marketplace.plugin.higgsfield.prompt.productShot",
       "prompt-clip": "marketplace.plugin.higgsfield.prompt.clip",
+    },
+  },
+  sunra: {
+    tagline: "marketplace.plugin.sunra.tagline",
+    description: "marketplace.plugin.sunra.description",
+    apps: {
+      "app-sunra-mcp": "marketplace.plugin.sunra.app",
+    },
+    prompts: {
+      "prompt-balance": "marketplace.plugin.sunra.prompt.balance",
+      "prompt-poster": "marketplace.plugin.sunra.prompt.poster",
+      "prompt-clip": "marketplace.plugin.sunra.prompt.clip",
     },
   },
   elevenlabs: {
@@ -321,6 +361,30 @@ const PLUGIN_TEXT = {
       "prompt-draft-campaign": "marketplace.plugin.omnisend.prompt.draftCampaign",
     },
   },
+  postiz: {
+    tagline: "marketplace.plugin.postiz.tagline",
+    description: "marketplace.plugin.postiz.description",
+    apps: {
+      "app-postiz-mcp": "marketplace.plugin.postiz.app",
+    },
+    prompts: {
+      "prompt-channels": "marketplace.plugin.postiz.prompt.channels",
+      "prompt-week": "marketplace.plugin.postiz.prompt.week",
+      "prompt-draft": "marketplace.plugin.postiz.prompt.draft",
+    },
+  },
+  trypost: {
+    tagline: "marketplace.plugin.trypost.tagline",
+    description: "marketplace.plugin.trypost.description",
+    apps: {
+      "app-trypost-mcp": "marketplace.plugin.trypost.app",
+    },
+    prompts: {
+      "prompt-week": "marketplace.plugin.trypost.prompt.week",
+      "prompt-draft": "marketplace.plugin.trypost.prompt.draft",
+      "prompt-analytics": "marketplace.plugin.trypost.prompt.analytics",
+    },
+  },
   composio: {
     tagline: "marketplace.plugin.composio.tagline",
     description: "marketplace.plugin.composio.description",
@@ -441,6 +505,78 @@ const PLUGIN_TEXT = {
       "prompt-new-cards": "marketplace.plugin.trello.prompt.newCards",
     },
   },
+  gmail: {
+    tagline: "marketplace.plugin.gmail.tagline",
+    description: "marketplace.plugin.gmail.description",
+    apps: {
+      "app-gmail-mcp": "marketplace.plugin.gmail.app",
+    },
+    prompts: {
+      "prompt-unread": "marketplace.plugin.gmail.prompt.unread",
+      "prompt-thread": "marketplace.plugin.gmail.prompt.thread",
+      "prompt-draft": "marketplace.plugin.gmail.prompt.draft",
+    },
+  },
+  "google-drive": {
+    tagline: "marketplace.plugin.googleDrive.tagline",
+    description: "marketplace.plugin.googleDrive.description",
+    apps: {
+      "app-google-drive-mcp": "marketplace.plugin.googleDrive.app",
+    },
+    prompts: {
+      "prompt-find": "marketplace.plugin.googleDrive.prompt.find",
+      "prompt-recent": "marketplace.plugin.googleDrive.prompt.recent",
+      "prompt-access": "marketplace.plugin.googleDrive.prompt.access",
+    },
+  },
+  "google-docs": {
+    tagline: "marketplace.plugin.googleDocs.tagline",
+    description: "marketplace.plugin.googleDocs.description",
+    apps: {
+      "app-google-docs-mcp": "marketplace.plugin.googleDocs.app",
+    },
+    prompts: {
+      "prompt-summarize": "marketplace.plugin.googleDocs.prompt.summarize",
+      "prompt-edit": "marketplace.plugin.googleDocs.prompt.edit",
+      "prompt-review": "marketplace.plugin.googleDocs.prompt.review",
+    },
+  },
+  "google-sheets": {
+    tagline: "marketplace.plugin.googleSheets.tagline",
+    description: "marketplace.plugin.googleSheets.description",
+    apps: {
+      "app-google-sheets-mcp": "marketplace.plugin.googleSheets.app",
+    },
+    prompts: {
+      "prompt-summarize": "marketplace.plugin.googleSheets.prompt.summarize",
+      "prompt-add-rows": "marketplace.plugin.googleSheets.prompt.addRows",
+      "prompt-formula": "marketplace.plugin.googleSheets.prompt.formula",
+    },
+  },
+  "google-slides": {
+    tagline: "marketplace.plugin.googleSlides.tagline",
+    description: "marketplace.plugin.googleSlides.description",
+    apps: {
+      "app-google-slides-mcp": "marketplace.plugin.googleSlides.app",
+    },
+    prompts: {
+      "prompt-summary": "marketplace.plugin.googleSlides.prompt.summary",
+      "prompt-agenda": "marketplace.plugin.googleSlides.prompt.agenda",
+      "prompt-typos": "marketplace.plugin.googleSlides.prompt.typos",
+    },
+  },
+  "google-calendar": {
+    tagline: "marketplace.plugin.googleCalendar.tagline",
+    description: "marketplace.plugin.googleCalendar.description",
+    apps: {
+      "app-google-calendar-mcp": "marketplace.plugin.googleCalendar.app",
+    },
+    prompts: {
+      "prompt-today": "marketplace.plugin.googleCalendar.prompt.today",
+      "prompt-week": "marketplace.plugin.googleCalendar.prompt.week",
+      "prompt-free-time": "marketplace.plugin.googleCalendar.prompt.freeTime",
+    },
+  },
   clickup: {
     tagline: "marketplace.plugin.clickup.tagline",
     description: "marketplace.plugin.clickup.description",
@@ -491,45 +627,35 @@ const PLUGIN_TEXT = {
   },
 } as const satisfies Record<string, PluginTextKeys>;
 
-/**
- * The keys of the connect form text, by its catalog English: the field labels and hints, and the
- * label of the page that gives a key. Text that is not here shows as the catalog has it.
- */
 const AUTH_TEXT: Readonly<Record<string, AppTextKey>> = {
   "API key": "marketplace.auth.apiKey",
   "Personal API key": "marketplace.auth.personalApiKey",
-  "MCP URL": "marketplace.auth.mcpUrl",
   "Get a key": "mcp.connect.getKey",
   "Create a key": "marketplace.auth.createKey",
-  "The URL of an MCP server in your Composio account": "marketplace.plugin.composio.hint.url",
-  "Find it in your Composio account, in Settings > Sessions & API Key.": "marketplace.plugin.composio.hint.apiKey",
+  "Use the Composio Connect key that starts with ck_. Find it in your Composio account, in Settings > Sessions & API Key. A project key that starts with ak_ does not work here, because it needs its own session address.":
+    "marketplace.plugin.composio.hint.apiKey",
   "In the RevenueCat dashboard, open API keys in your project and create a secret API key. A read-only key is enough to view data.":
     "marketplace.plugin.revenuecat.hint.apiKey",
-  'In Obsidian, open Settings > Local REST API. Copy the API key and turn on "Enable non-encrypted (HTTP) server".':
-    "marketplace.plugin.obsidian.hint.apiKey",
+  "In Obsidian, open Settings > Local REST API and copy the API key.": "marketplace.plugin.obsidian.hint.apiKey",
+  "Create a key at app.honcho.dev.": "marketplace.plugin.honcho.hint.apiKey",
+  "Create a key on the Connect page of Hindsight Cloud.": "marketplace.plugin.hindsight.hint.apiKey",
+  "In Omnisend, open Store settings > API keys and create a key.": "marketplace.plugin.omnisend.hint.apiKey",
 };
 
 const english = translateFor("en");
 
-/** The key at `id`, if the record has one of its own. */
 function own(keys: Readonly<Record<string, AppTextKey>>, id: string): AppTextKey | undefined {
   return Object.hasOwn(keys, id) ? keys[id] : undefined;
 }
 
-/**
- * `text` in the reader's language. The catalog is the source: a key whose English is not `text`
- * was written for older catalog text, so the catalog text shows, as it does for a listing with no key.
- */
 function catalogText(t: AppTranslate, key: AppTextKey | undefined, text: string): string {
   return key && english(key) === text ? t(key) : text;
 }
 
-/** Connect form text in the reader's language, if the text is a catalog text that has a key. */
 function authText(t: AppTranslate, text: string): string {
   return catalogText(t, Object.hasOwn(AUTH_TEXT, text) ? AUTH_TEXT[text] : undefined, text);
 }
 
-/** A way into a server, with its labels, hints and key page label in the reader's language. */
 function localizedFlow(flow: McpConnectFlow, t: AppTranslate): McpConnectFlow {
   const label = authText(t, flow.label);
   if (flow.kind === "link") return { ...flow, label };
@@ -547,15 +673,10 @@ function localizedFlow(flow: McpConnectFlow, t: AppTranslate): McpConnectFlow {
   };
 }
 
-/** The server of an app, with its connect form text in the reader's language. */
 function localizedServer(server: MarketplacePluginServer, t: AppTranslate): MarketplacePluginServer {
   return server.auth ? { ...server, auth: server.auth.map((flow) => localizedFlow(flow, t)) } : server;
 }
 
-/**
- * A catalog listing with its tagline, description, app descriptions, prompts and connect form text
- * in the reader's language.
- */
 export function localizedPlugin(plugin: MarketplacePluginDetail, t: AppTranslate): MarketplacePluginDetail {
   const table: Readonly<Record<string, PluginTextKeys | undefined>> = PLUGIN_TEXT;
   const keys = Object.hasOwn(table, plugin.slug) ? table[plugin.slug] : undefined;

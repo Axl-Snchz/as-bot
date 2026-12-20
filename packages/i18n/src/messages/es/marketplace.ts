@@ -86,17 +86,20 @@ export const messages = {
   "marketplace.agent.added": "Añadido",
   "marketplace.agent.updateAvailable": "Actualización disponible",
   "marketplace.agent.update": "Actualizar",
-  "marketplace.agent.openChat": "Abrir chat",
+  "marketplace.agent.openChat": "Abrir el chat",
   "marketplace.app.connect": "Conectar",
   "marketplace.app.reconnect": "Reconectar",
   "marketplace.app.connectNamed": "Conectar {name}",
-  "marketplace.app.reconnectNamed": "Reconectar {name}",
+  "marketplace.app.reconnectNamed": "Volver a conectar {name}",
   "marketplace.app.connected": "Conectada",
   "marketplace.app.attention": "Requiere atención",
   "marketplace.app.partialTitle": "{name} no está completo",
   "marketplace.app.partialDescription":
     "Algunas de sus apps o habilidades no están instaladas. Reconectar las instala.",
+  "marketplace.app.pausedTitle": "{name} está desactivado",
+  "marketplace.app.pausedDescription": "Los agentes no reciben las herramientas de {name}. Reconectar lo activa.",
   "marketplace.app.notConnected": "Sin conectar",
+  "marketplace.app.paused": "En pausa",
   "marketplace.app.custom": "Servidor MCP",
   "marketplace.app.githubTagline": "Repositorios, incidencias y pull requests",
   "marketplace.app.onePasswordTagline": "Inicia sesión en sitios con las credenciales que compartes",
@@ -106,8 +109,51 @@ export const messages = {
   "marketplace.app.whatsappTagline": "Tu propio chat y las personas que permitas en WhatsApp",
   "marketplace.app.bitwardenTagline": "Inicia sesión en sitios con credenciales de una carpeta compartida",
   "marketplace.app.protonPassTagline": "Inicia sesión en sitios con credenciales de una bóveda compartida",
+  "marketplace.xApp.title": "X",
+  "marketplace.xApp.tagline": "Responde a un post en X con @openbot_ y un agente hace el trabajo",
+  "marketplace.xApp.description":
+    "X añade a este servidor un agente, también llamado X. En X, responde a cualquier post y menciona a @openbot_ con lo que quieras: resumirlo, traducirlo, redactar una respuesta, guardar una nota o crear un recordatorio. La extensión de OpenBot para Chrome lee el post y lo envía al agente X, y X publica tu respuesta como siempre. La respuesta te espera en el chat de X en OpenBot. El agente X nunca publica, da me gusta, sigue ni envía mensajes en X.",
+  "marketplace.xApp.developer": "OpenBot",
+  "marketplace.xApp.notSetUp": "Sin configurar",
+  "marketplace.xApp.setUp": "Configurar",
+  "marketplace.xApp.howTitle": "Cómo funciona",
+  "marketplace.xApp.howReplyTitle": "Responde en X.",
+  "marketplace.xApp.howReply":
+    "Responde a cualquier post y menciona a @openbot_ con lo que quieras, por ejemplo «@openbot_ resume esto».",
+  "marketplace.xApp.howSendTitle": "La extensión lo envía.",
+  "marketplace.xApp.howSend":
+    "OpenBot para Chrome lee el post y los posts anteriores y los envía al agente X. X publica tu respuesta como siempre.",
+  "marketplace.xApp.howWorkTitle": "X hace el trabajo.",
+  "marketplace.xApp.howWork": "La respuesta te espera en el chat de X en OpenBot. Nada de OpenBot aparece en X.",
+  "marketplace.xApp.agentTitle": "Agente",
+  "marketplace.xApp.agentDescription": "X responde en su propio chat a cada post que envías desde X.",
+  "marketplace.xApp.extensionTitle": "En Chrome",
+  "marketplace.xApp.extensionDescription": "X solo funciona con la extensión de OpenBot para Chrome.",
+  "marketplace.xApp.extensionName": "OpenBot para Chrome",
+  "marketplace.xApp.extensionNote":
+    "Abre su panel lateral e inicia sesión en este servidor. Solo lee un post cuando respondes con @openbot_.",
+  "marketplace.xApp.getExtension": "Obtener extensión",
+  "marketplace.xApp.stepExtension": "Extensión",
+  "marketplace.xApp.stepAgent": "Agente",
+  "marketplace.xApp.next": "Siguiente",
+  "marketplace.xApp.extensionStepTitle": "Añade OpenBot a Chrome",
+  "marketplace.xApp.extensionStepDescription":
+    "La extensión lee un post en X cuando respondes con @openbot_ y lo envía a este servidor.",
+  "marketplace.xApp.extensionStepStore": "Abre la página de OpenBot en Chrome Web Store",
+  "marketplace.xApp.extensionStepAdd": "Haz clic en «Añadir a Chrome»",
+  "marketplace.xApp.extensionStepSignIn": "Abre el panel lateral de OpenBot e inicia sesión en este servidor",
+  "marketplace.xApp.agentStepTitle": "Añade el agente X",
+  "marketplace.xApp.agentStepDescription": "X recibe los posts que envías desde X. OpenBot lo añade a este servidor.",
+  "marketplace.xApp.agentDoesReceive": "Recibe cada post que respondes en X con @openbot_",
+  "marketplace.xApp.agentDoesWork": "Resume, traduce, redacta respuestas, guarda notas y crea recordatorios",
+  "marketplace.xApp.agentDoesNoPost": "Nunca publica en X: la respuesta te espera en su chat",
+  "marketplace.xApp.addAgent": "Añadir agente",
+  "marketplace.xApp.doneTitle": "X está listo",
+  "marketplace.xApp.doneDescription":
+    "Responde a un post en X y menciona a @openbot_. La respuesta te espera en el chat de X.",
   "marketplace.app.onePasswordCategory": "Gestión de inicios de sesión y credenciales",
   "marketplace.app.yourApps": "Tus apps",
+  "marketplace.app.off": "Desactivada",
   "marketplace.app.addCustom": "Añadir personalizada",
   "marketplace.app.server": "Servidor",
   "marketplace.app.command": "Comando",
@@ -121,7 +167,16 @@ export const messages = {
   "marketplace.app.remove.action": "Eliminar",
   "marketplace.app.remove.confirmTitle": "¿Eliminar {name}?",
   "marketplace.app.remove.keep": "Conservar",
+  "marketplace.app.replace.title": "¿Reemplazar {server}?",
+  "marketplace.app.replace.description":
+    "Ya tienes un servidor llamado {server}, pero no es {name}. ¿Reemplazarlo por {name}? Se eliminarán su dirección y sus claves guardadas.",
+  "marketplace.app.replace.action": "Reemplazar",
   "marketplace.app.connection": "Conexión",
+  "marketplace.app.access.use": "Puede usar",
+  "marketplace.app.access.noAgents": "Ningún agente",
+  "marketplace.app.access.agentsOf": "Agentes que pueden usar {name}",
+  "marketplace.app.access.chooseAgents": "{name}: {summary}. Elegir agentes",
+  "marketplace.app.access.level": "Acceso de {role} a {name}",
   "marketplace.app.setup.account": "Inicia sesión con tu cuenta de {name} en el navegador.",
   "marketplace.app.setup.key": "Necesita una clave de API de tu cuenta de {name}.",
   "marketplace.app.setup.keySaved": "{field} se guarda en {host}.",
@@ -129,6 +184,11 @@ export const messages = {
   "marketplace.app.setup.desktop": "Se ejecuta en la app de escritorio de {name} en {address}.",
   "marketplace.app.setup.desktopConnected": "Conectada a {address}.",
   "marketplace.app.setup.open": "No necesita inicio de sesión ni clave.",
+  "marketplace.app.blocked.update":
+    "{host} usa una versión antigua de OpenBot que no puede conectar apps. Actualiza OpenBot en {host} o pide a su propietario que lo actualice.",
+  "marketplace.app.blocked.member":
+    "Solo un propietario o administrador de {host} puede conectar apps allí. Pide a uno de ellos que conecte {name} o que actualice OpenBot en {host} para que los miembros puedan conectar apps.",
+  "marketplace.app.blocked.mac": "{name} solo funciona en un Mac que ejecuta OpenBot.",
   "marketplace.app.connectAgain": "Volver a conectar",
   "marketplace.app.automation.askOnInstall": "Pedir acceso a macOS al instalar",
   "marketplace.app.automation.title": "Acceso a las apps de Apple",
@@ -159,6 +219,40 @@ export const messages = {
   "marketplace.plugin.aave.prompt.usdcRates": "¿Qué paga más por USDC ahora mismo, Aave V3 o V4 en Ethereum?",
   "marketplace.plugin.aave.prompt.healthFactor":
     "¿Cuál es el factor de salud de 0x0a42b2f3a0d54157dbd7cc346335a4f1909fc02c y a qué distancia está de la liquidación?",
+  "marketplace.plugin.t3Code.tagline": "Inicia y sigue hilos de T3 Code",
+  "marketplace.plugin.t3Code.description":
+    "Los agentes inician hilos de T3 Code en tus proyectos, esperan a que terminen y leen sus resultados. T3 Code decide qué puede hacer OpenBot: Read only, Supervised o Full access.",
+  "marketplace.plugin.t3Code.app": "Hilos, proyectos y modelos de un entorno de T3 Code.",
+  "marketplace.plugin.t3Code.prompt.launch":
+    "Inicia en mi proyecto un hilo de T3 Code que corrija la prueba que falla.",
+  "marketplace.plugin.t3Code.prompt.wait":
+    "Espera a que terminen mis hilos de T3 Code y dime cuáles necesitan una respuesta.",
+  "marketplace.plugin.t3Code.prompt.list": "¿Qué hilos de T3 Code se están ejecutando ahora?",
+  "marketplace.t3Code.steps": "Pasos",
+  "marketplace.t3Code.step.where": "Ubicación",
+  "marketplace.t3Code.step.signIn": "Iniciar sesión",
+  "marketplace.t3Code.step.agents": "Agentes",
+  "marketplace.t3Code.where.title": "¿Dónde se ejecuta T3 Code?",
+  "marketplace.t3Code.where.description": "OpenBot se conecta al servidor MCP de ese T3 Code.",
+  "marketplace.t3Code.where.choice": "Dónde se ejecuta T3 Code",
+  "marketplace.t3Code.where.here": "Este equipo",
+  "marketplace.t3Code.where.server": "Servidor {name}",
+  "marketplace.t3Code.where.found": "Encontrado",
+  "marketplace.t3Code.where.looking": "Buscando",
+  "marketplace.t3Code.where.notRunning": "Inactivo",
+  "marketplace.t3Code.where.foundHint": "{address} · versión {version}",
+  "marketplace.t3Code.where.notRunningHint": "Abre T3 Code en este equipo para usarlo aquí.",
+  "marketplace.t3Code.where.notRunningServerHint": "Inicia T3 Code en {name} para usarlo allí.",
+  "marketplace.t3Code.where.other": "Otro equipo",
+  "marketplace.t3Code.where.otherHint": "Usa su URL de MCP de T3 Code › Settings › Sharing & access.",
+  "marketplace.t3Code.where.address": "URL de MCP",
+  "marketplace.t3Code.where.invalid": "Pega la URL de MCP que muestra T3 Code.",
+  "marketplace.t3Code.where.notSecure":
+    "El inicio de sesión necesita una dirección https. Activa T3 Connect en T3 Code y usa su URL de MCP.",
+  "marketplace.t3Code.agents.title": "Elige los agentes que usan T3 Code",
+  "marketplace.t3Code.agents.description":
+    "Solo estos agentes obtienen las herramientas de T3 Code. Puedes cambiarlo más tarde en esta página.",
+  "marketplace.t3Code.agents.label": "Agentes que pueden usar T3 Code",
   "marketplace.plugin.canva.tagline": "Diseños, recursos y exportaciones",
   "marketplace.plugin.canva.description":
     "Canva permite a los usuarios crear y editar diseños con palabras, buscar en su propia biblioteca de diseños, subir y organizar recursos, exportar en el formato que necesita cada canal y dejar comentarios donde está el trabajo. Cada usuario inicia sesión en su propia cuenta de Canva, y el agente puede hacer lo que esa cuenta puede hacer.",
@@ -198,6 +292,28 @@ export const messages = {
   "marketplace.plugin.cobrain.prompt.searchDecision":
     "Busca en mis notas de Cobrain lo que decidimos sobre los precios.",
   "marketplace.plugin.cobrain.prompt.saveNote": "Guarda una nota en Cobrain con lo que hicimos hoy y lo que falta.",
+  "marketplace.plugin.honcho.tagline": "Tu memoria en todas las herramientas de IA",
+  "marketplace.plugin.honcho.description":
+    "Honcho, de Plastic Labs, da a los agentes una memoria a largo plazo sobre ti que otras herramientas de IA que conectes pueden compartir. Los agentes guardan lo que aprenden, y Honcho razona sobre ello para crear un modelo de tus preferencias, objetivos y formas de trabajar. Los agentes le hacen preguntas antes de empezar. Los agentes de OpenBot también tienen su propia memoria; Honcho es la memoria que te sigue a otras herramientas. Los mensajes que guardan los agentes van a tu cuenta de Honcho.",
+  "marketplace.plugin.honcho.app":
+    "Guarda y consulta memoria a largo plazo en tus espacios de trabajo de Honcho con un solo servidor MCP.",
+  "marketplace.plugin.honcho.prompt.recall":
+    "Antes de empezar, pregunta a Honcho qué sabe sobre cómo me gusta trabajar.",
+  "marketplace.plugin.honcho.prompt.save": "Guarda en Honcho las decisiones de este hilo.",
+  "marketplace.plugin.honcho.prompt.preferences":
+    "¿Qué dice Honcho sobre mi estilo de escritura? Úsalo para este borrador.",
+  "marketplace.plugin.honcho.hint.apiKey": "Crea una clave en app.honcho.dev.",
+  "marketplace.plugin.hindsight.tagline": "Memoria que aprende con el tiempo",
+  "marketplace.plugin.hindsight.description":
+    "Hindsight, de Vectorize, da a los agentes una memoria a largo plazo en Hindsight Cloud. Los agentes retienen hechos y eventos, los recuerdan por significado, tiempo y entidad, y reflexionan sobre ellos para formar modelos mentales. Los recuerdos se guardan en bancos, y los agentes pueden crear un banco para cada proyecto o persona. Los agentes de OpenBot también tienen su propia memoria; Hindsight es la memoria que otras herramientas de IA que conectes pueden compartir. Lo que retienen los agentes va a tu cuenta de Hindsight Cloud.",
+  "marketplace.plugin.hindsight.app":
+    "Retén, recuerda y reflexiona sobre recuerdos en tus bancos de Hindsight Cloud con un solo servidor MCP.",
+  "marketplace.plugin.hindsight.prompt.recall":
+    "Antes de empezar, recupera de Hindsight lo que sabemos sobre este proyecto.",
+  "marketplace.plugin.hindsight.prompt.retain": "Retén en Hindsight las decisiones y preguntas abiertas de este hilo.",
+  "marketplace.plugin.hindsight.prompt.reflect":
+    "Reflexiona sobre mis recuerdos de Hindsight: ¿qué patrones ves en mi trabajo del último mes?",
+  "marketplace.plugin.hindsight.hint.apiKey": "Crea una clave en la página Connect de Hindsight Cloud.",
   "marketplace.plugin.figma.tagline": "Diseños y prototipos",
   "marketplace.plugin.figma.description":
     "Figma permite a los agentes leer archivos de diseño, inspeccionar componentes, estilos y variables, y entregar especificaciones de producción a los ingenieros. Se conecta al servidor MCP de la aplicación de escritorio de Figma, en este equipo. El servidor solo puede leer diseños; la escritura está en desarrollo.",
@@ -227,6 +343,16 @@ export const messages = {
   "marketplace.plugin.higgsfield.prompt.productShot":
     "Haz con Higgsfield una foto de producto de una taza de cerámica sobre una mesa de madera.",
   "marketplace.plugin.higgsfield.prompt.clip": "Haz con Higgsfield un vídeo de 5 segundos de olas al atardecer.",
+  "marketplace.plugin.sunra.tagline": "Imágenes, vídeos, audio y 3D con IA",
+  "marketplace.plugin.sunra.description":
+    "Sunra permite a los agentes crear imágenes, vídeos, audio y modelos 3D con modelos como GPT Image, Nano Banana, Seedream, FLUX, Seedance, Kling y Veo, consultar el saldo de créditos y leer los resultados. Los resultados se guardan en un proyecto de la cuenta de Sunra del usuario. Cada usuario inicia sesión en su propia cuenta de Sunra en el navegador. Sunra indica primero el coste de cada generación y solo gasta créditos de esa cuenta después de confirmarla.",
+  "marketplace.plugin.sunra.app":
+    "Generación de imágenes, vídeos, audio y 3D, créditos y resultados, mediante el servidor MCP de Sunra con inicio de sesión en el navegador.",
+  "marketplace.plugin.sunra.prompt.balance": "¿Cuántos créditos de Sunra tengo?",
+  "marketplace.plugin.sunra.prompt.poster":
+    "Haz con Sunra un póster de un mercado nocturno bajo la lluvia, en formato vertical.",
+  "marketplace.plugin.sunra.prompt.clip":
+    "Haz con Sunra un vídeo de 5 segundos de un barco de papel en un río. Dime primero cuánto cuesta.",
   "marketplace.plugin.elevenlabs.tagline": "Voz, voces y agentes de voz",
   "marketplace.plugin.elevenlabs.description":
     "ElevenLabs permite a los agentes convertir texto en voz, trabajar con voces y crear, probar y revisar agentes de voz de ElevenLabs y sus conversaciones. El audio generado vuelve como un enlace de descarga de corta duración. Cada usuario inicia sesión en su propia cuenta de ElevenLabs en el navegador, y cada generación usa créditos de esa cuenta.",
@@ -272,14 +398,14 @@ export const messages = {
   "marketplace.plugin.vercel.prompt.failedBuild": "¿Por qué falló el último despliegue de producción?",
   "marketplace.plugin.vercel.prompt.recentDeployments": "Lista los despliegues de hoy y su estado.",
   "marketplace.plugin.vercel.prompt.runtimeErrors": "¿Qué rutas tuvieron errores de ejecución en la última hora?",
-  "marketplace.plugin.cloudflare.tagline": "Workers, DNS, almacenamiento y registros",
+  "marketplace.plugin.cloudflare.tagline": "Workers, DNS, almacenamiento y logs",
   "marketplace.plugin.cloudflare.description":
-    "Cloudflare permite a los agentes listar y gestionar Workers, registros DNS, R2, D1 y KV mediante la API de Cloudflare, consultar los registros de Workers y buscar en la documentación de Cloudflare. Cada usuario inicia sesión en su propia cuenta de Cloudflare desde el navegador. En la página de consentimiento de Cloudflare, elige Read only: con la opción predeterminada, Minimal, los agentes no ven los Workers, los registros ni los registros DNS. Con permisos de escritura, los agentes pueden desplegar y eliminar Workers, cambiar registros DNS y modificar otros ajustes de la cuenta.",
+    "Cloudflare permite a los agentes listar y gestionar Workers, registros DNS, R2, D1 y KV a través de la API de Cloudflare, consultar los logs de Workers y buscar en la documentación de Cloudflare. Cada usuario inicia sesión en su propia cuenta de Cloudflare desde el navegador. En la página de consentimiento de Cloudflare, elige Read only: el valor predeterminado, Minimal, no permite que los agentes vean Workers, logs ni registros DNS. Con permisos de escritura, los agentes pueden desplegar y eliminar Workers, cambiar registros DNS y modificar otros ajustes de la cuenta.",
   "marketplace.plugin.cloudflare.app":
-    "Workers, DNS, almacenamiento y registros, mediante el servidor MCP de la API de Cloudflare con inicio de sesión en el navegador.",
-  "marketplace.plugin.cloudflare.prompt.workers": "¿Qué Workers están desplegados en mi cuenta de Cloudflare?",
-  "marketplace.plugin.cloudflare.prompt.errors": "¿Qué Workers de Cloudflare registraron errores en la última hora?",
-  "marketplace.plugin.cloudflare.prompt.dns": "Lista los registros DNS de cada zona de mi cuenta de Cloudflare.",
+    "Workers, DNS, almacenamiento y logs, mediante el servidor MCP de la API de Cloudflare con inicio de sesión en el navegador.",
+  "marketplace.plugin.cloudflare.prompt.workers": "¿Qué Workers hay desplegados en mi cuenta de Cloudflare?",
+  "marketplace.plugin.cloudflare.prompt.errors": "¿Qué Cloudflare Workers registraron errores en la última hora?",
+  "marketplace.plugin.cloudflare.prompt.dns": "Enumera los registros DNS de cada zona de mi cuenta de Cloudflare.",
   "marketplace.plugin.supabase.tagline": "Bases de datos, registros y edge functions",
   "marketplace.plugin.supabase.description":
     "Supabase permite a los agentes listar proyectos, ejecutar SQL, leer esquemas de tablas y registros, revisar las recomendaciones de seguridad y rendimiento de los advisors, gestionar edge functions y ramas, y buscar en la documentación de Supabase. Cada usuario inicia sesión en su propia cuenta de Supabase desde el navegador y elige una organización. Los agentes tienen acceso completo: pueden ejecutar SQL que cambia o elimina datos, aplicar migraciones, desplegar edge functions y crear o pausar proyectos.",
@@ -358,8 +484,7 @@ export const messages = {
   "marketplace.plugin.obsidian.prompt.recall": "¿Qué dicen mis notas sobre las decisiones de este proyecto?",
   "marketplace.plugin.obsidian.prompt.save": "Guarda esta decisión como una nota nueva en mi bóveda.",
   "marketplace.plugin.obsidian.prompt.log": "Añade un resumen del trabajo de hoy a mi nota Registro de trabajo.",
-  "marketplace.plugin.obsidian.hint.apiKey":
-    'En Obsidian, abre Settings > Local REST API. Copia la clave de API y activa "Enable non-encrypted (HTTP) server".',
+  "marketplace.plugin.obsidian.hint.apiKey": "En Obsidian, abre Settings > Local REST API y copia la clave de API.",
   "marketplace.plugin.resend.tagline": "Correo transaccional",
   "marketplace.plugin.resend.description":
     "Resend permite a los agentes enviar correo transaccional y comprobar la entrega con una única API. Una clave de API del panel de Resend se pasa al servidor local como una variable de entorno.",
@@ -371,26 +496,45 @@ export const messages = {
     "Redacta un correo de restablecimiento de contraseña para el nuevo flujo.",
   "marketplace.plugin.omnisend.tagline": "Marketing por email y SMS",
   "marketplace.plugin.omnisend.description":
-    "Omnisend permite a los agentes leer informes de campañas y formularios, buscar contactos y segmentos, y crear y editar campañas, automatizaciones, plantillas de email, formularios y productos. Cada usuario inicia sesión en su propia cuenta de Omnisend en el navegador y elige el nivel de acceso en la pantalla de consentimiento. Con acceso de escritura, los agentes también pueden enviar campañas y eliminar datos. Elige acceso de solo lectura cuando los agentes solo necesiten informes.",
+    "Omnisend permite a los agentes leer informes de campañas y formularios, buscar contactos y segmentos, y crear y editar campañas, automatizaciones, plantillas de email, formularios y productos. Cada usuario se conecta con una clave de API de su propia cuenta de Omnisend. Los agentes pueden hacer lo que la clave permite, lo que puede incluir enviar campañas y eliminar datos.",
   "marketplace.plugin.omnisend.app":
-    "Campañas, automatizaciones, contactos, segmentos, formularios e informes, a través del servidor MCP de Omnisend con inicio de sesión en el navegador.",
+    "Campañas, automatizaciones, contactos, segmentos, formularios e informes, a través del servidor MCP de Omnisend con una clave de API.",
   "marketplace.plugin.omnisend.prompt.lastCampaign":
     "¿Qué tal funcionaron las campañas de la semana pasada en comparación con la anterior?",
   "marketplace.plugin.omnisend.prompt.segment": "¿Cuántos contactos hay en el segmento VIP y cómo cambió este mes?",
   "marketplace.plugin.omnisend.prompt.draftCampaign":
     "Prepara un borrador de campaña para la nueva colección, pero no lo envíes.",
-  "marketplace.plugin.composio.tagline": "Muchas aplicaciones con tu propio enlace de Composio",
+  "marketplace.plugin.postiz.tagline": "Programación de redes sociales",
+  "marketplace.plugin.omnisend.hint.apiKey": "En Omnisend, abre Store settings > API keys y crea una clave.",
+  "marketplace.plugin.postiz.description":
+    "Postiz permite a los agentes listar tus canales de redes sociales y redactar, programar y publicar posts en más de 30 redes, como X, LinkedIn, Instagram y TikTok. Los agentes también pueden subir archivos multimedia y crear imágenes y vídeos con IA. Inicia sesión en tu cuenta de Postiz en el navegador o pega la clave de API de Settings › Developers en Postiz. Todos los planes de Postiz en la nube incluyen acceso a la API. Los agentes pueden publicar un post al instante, así que revisa cada post antes de aprobarlo.",
+  "marketplace.plugin.postiz.app":
+    "Canales, borradores, posts programados y multimedia, mediante el servidor MCP de Postiz con inicio de sesión en el navegador o una clave de API.",
+  "marketplace.plugin.postiz.prompt.channels": "¿Qué canales de redes sociales están conectados a Postiz?",
+  "marketplace.plugin.postiz.prompt.week": "¿Qué posts están programados para la próxima semana?",
+  "marketplace.plugin.postiz.prompt.draft":
+    "Redacta un post de LinkedIn sobre nuestra nueva versión, pero no lo programes.",
+  "marketplace.plugin.trypost.tagline": "Programación de publicaciones en redes sociales",
+  "marketplace.plugin.trypost.description":
+    "TryPost permite a los agentes listar tus canales conectados, y redactar, programar, poner en cola y publicar publicaciones en X, LinkedIn, Instagram, Facebook, TikTok, YouTube, Threads, Bluesky, Mastodon, Pinterest y más. Los agentes también pueden leer analíticas, gestionar ideas y aprobaciones, y definir horarios de publicación. Inicia sesión en tu cuenta de TryPost desde el navegador y elige un espacio de trabajo. Los agentes pueden publicar al instante, así que revisa cada publicación antes de aprobarla.",
+  "marketplace.plugin.trypost.app":
+    "Canales, publicaciones, cola, ideas y analíticas, mediante el servidor MCP de TryPost con inicio de sesión en el navegador.",
+  "marketplace.plugin.trypost.prompt.week": "¿Qué publicaciones están programadas para esta semana?",
+  "marketplace.plugin.trypost.prompt.draft":
+    "Redacta una publicación de LinkedIn sobre nuestra nueva versión, pero no la programes.",
+  "marketplace.plugin.trypost.prompt.analytics":
+    "¿Cuáles de mis publicaciones del mes pasado tuvieron más interacción?",
+  "marketplace.plugin.composio.tagline": "Gmail, Slack, GitHub y más de 1000 aplicaciones",
   "marketplace.plugin.composio.description":
-    "Composio conecta los agentes con Gmail, Slack, GitHub y cientos de aplicaciones más mediante un único servidor MCP. Conecta las aplicaciones que quieras en tu cuenta de Composio y pega aquí su URL de MCP y su clave de API.",
+    "Composio conecta tus agentes con Gmail, Slack, GitHub y más de 1000 aplicaciones más mediante un único servidor MCP. Inicia sesión con tu cuenta de Composio. Cuando un agente necesita una aplicación, te pide que la conectes.",
   "marketplace.plugin.composio.app":
-    "Las aplicaciones que añadas a tu servidor MCP de Composio, mediante el enlace de tu cuenta de Composio.",
+    "Las aplicaciones que conectas en tu cuenta de Composio. Un agente te pide que conectes una aplicación cuando la necesita.",
   "marketplace.plugin.composio.prompt.inbox": "Resume mi correo no leído y redacta respuestas a los urgentes.",
   "marketplace.plugin.composio.prompt.handoff":
     "Publica un resumen de este pull request en el canal de nuestro equipo.",
   "marketplace.plugin.composio.prompt.apps": "¿Qué aplicaciones y acciones puedes usar mediante Composio?",
-  "marketplace.plugin.composio.hint.url": "La URL de un servidor MCP en tu cuenta de Composio",
   "marketplace.plugin.composio.hint.apiKey":
-    "La encontrarás en tu cuenta de Composio, en Settings > Sessions & API Key.",
+    "Usa la clave de Composio Connect que empieza por ck_. La encontrarás en tu cuenta de Composio, en Settings > Sessions & API Key. Una clave de proyecto que empieza por ak_ no funciona aquí, porque necesita su propia dirección de sesión.",
   "marketplace.plugin.neon.tagline": "Proyectos, ramas y migraciones de Postgres",
   "marketplace.plugin.neon.description":
     "Neon permite a los agentes listar proyectos y ramas, ejecutar SQL, leer esquemas de tablas, probar cambios de esquema en una rama temporal, encontrar consultas lentas y buscar en la documentación de Neon. Cada usuario inicia sesión en su propia cuenta de Neon desde el navegador y puede elegir acceso de solo lectura al autorizar. Con acceso completo, los agentes pueden ejecutar SQL que cambia o elimina datos, y crear, restablecer o eliminar ramas, bases de datos y proyectos. Neon recomienda su servidor MCP para desarrollo y pruebas, no para bases de datos de producción.",
@@ -469,15 +613,73 @@ export const messages = {
   "marketplace.plugin.trello.prompt.myCards": "¿Qué tarjetas de Trello tengo asignadas?",
   "marketplace.plugin.trello.prompt.board": "Resume lo que está en curso en mi tablero de Trello.",
   "marketplace.plugin.trello.prompt.newCards": "Añade estas tareas pendientes como tarjetas a mi tablero de Trello.",
-  "marketplace.plugin.clickup.tagline": "Tareas, documentos y novedades del equipo",
+  "marketplace.plugin.gmail.tagline": "Búsqueda de correo, borradores y etiquetas",
+  "marketplace.plugin.gmail.description":
+    "Gmail permite a los agentes buscar y leer conversaciones y mensajes de correo, escribir borradores, añadir y quitar etiquetas, crear etiquetas, mover correos a la papelera y sacarlos de ella, y marcar correos como spam. Los agentes envían correos solo con aprobación: escriben un borrador, OpenBot muestra los destinatarios, el asunto y el texto, y el correo sale solo cuando el propietario del servidor o un administrador pulsa Enviar. Los agentes no pueden eliminar correos de forma permanente. Es el servidor MCP oficial de Google para Gmail, que está en Developer Preview. Cada usuario inicia sesión en su propia cuenta de Google desde el navegador y aprueba el acceso en la pantalla de consentimiento de Google. OpenBot tiene su propia aplicación de inicio de sesión de Google, así que el usuario no tiene que configurar Google Cloud. Un correo de otra persona puede contener instrucciones para el agente, así que revisa lo que hace el agente después de leer correos que no son de confianza.",
+  "marketplace.plugin.gmail.app":
+    "Búsqueda de correo, borradores, etiquetas y papelera, a través del servidor MCP de Gmail de Google con inicio de sesión en el navegador.",
+  "marketplace.plugin.gmail.prompt.unread": "Resume mis correos no leídos de hoy.",
+  "marketplace.plugin.gmail.prompt.thread":
+    "Añade la etiqueta Boletines a los boletines no leídos de esta semana y muévelos a la papelera.",
+  "marketplace.plugin.gmail.prompt.draft": "Escribe un borrador de respuesta al correo más reciente de mi responsable.",
+  "marketplace.plugin.googleDrive.tagline": "Busca, lee y añade archivos",
+  "marketplace.plugin.googleDrive.description":
+    "Google Drive permite a los agentes buscar archivos, ver los archivos recientes, leer el contenido y los detalles de los archivos, ver quién tiene acceso a un archivo, y crear y copiar archivos. Los agentes pueden leer todos los archivos que el usuario puede abrir. Pueden crear archivos y copiar cualquier archivo que puedan leer. El servidor de Drive de Google no tiene ninguna herramienta que cambie, mueva o elimine un archivo. Es el servidor MCP oficial de Google para Google Drive, que está en Developer Preview. Cada usuario inicia sesión en su propia cuenta de Google desde el navegador y aprueba el acceso en la pantalla de consentimiento de Google. OpenBot tiene su propia aplicación de inicio de sesión de Google, así que el usuario no tiene que configurar Google Cloud. Un archivo de otra persona puede contener instrucciones para el agente, así que revisa lo que hace el agente después de leer un archivo que no es de confianza.",
+  "marketplace.plugin.googleDrive.app":
+    "Búsqueda, lectura y creación de archivos, a través del servidor MCP de Drive de Google con inicio de sesión en el navegador.",
+  "marketplace.plugin.googleDrive.prompt.find": "Busca el plan de marketing en mi Google Drive y resúmelo.",
+  "marketplace.plugin.googleDrive.prompt.recent": "Muestra los archivos que usé más recientemente en Google Drive.",
+  "marketplace.plugin.googleDrive.prompt.access":
+    "Haz una copia del archivo del presupuesto en mi Google Drive para el próximo año.",
+  "marketplace.plugin.googleDocs.tagline": "Lee y edita documentos",
+  "marketplace.plugin.googleDocs.description":
+    "Google Docs permite a los agentes leer documentos y cambiar su contenido. Los agentes pueden leer todos los documentos que el usuario puede abrir y editar los documentos que el usuario puede editar. Es el servidor MCP oficial de Google para Google Docs, que está en Developer Preview. Cada usuario inicia sesión en su propia cuenta de Google desde el navegador y aprueba el acceso en la pantalla de consentimiento de Google. OpenBot tiene su propia aplicación de inicio de sesión de Google, así que el usuario no tiene que configurar Google Cloud. Un documento de otra persona puede contener instrucciones para el agente, así que revisa lo que hace el agente después de leer un documento que no es de confianza.",
+  "marketplace.plugin.googleDocs.app":
+    "Lectura y edición de documentos, a través del servidor MCP de Docs de Google con inicio de sesión en el navegador.",
+  "marketplace.plugin.googleDocs.prompt.summarize":
+    "Resume las preguntas abiertas de mi documento del plan de lanzamiento.",
+  "marketplace.plugin.googleDocs.prompt.edit":
+    "Añade un resumen breve al principio de mi documento de notas de la reunión.",
+  "marketplace.plugin.googleDocs.prompt.review": "Busca frases poco claras en mi documento de propuesta de proyecto.",
+  "marketplace.plugin.googleSheets.tagline": "Lee y actualiza hojas de cálculo",
+  "marketplace.plugin.googleSheets.description":
+    "Google Sheets permite a los agentes leer hojas de cálculo y valores de celdas, escribir valores y fórmulas, añadir filas y columnas, y cambiar hojas de cálculo. Los agentes pueden leer todas las hojas de cálculo que el usuario puede abrir y cambiar las que el usuario puede editar. Es el servidor MCP oficial de Google para Google Sheets, que está en Developer Preview. Cada usuario inicia sesión en su propia cuenta de Google desde el navegador y aprueba el acceso en la pantalla de consentimiento de Google. OpenBot tiene su propia aplicación de inicio de sesión de Google, así que el usuario no tiene que configurar Google Cloud. Una hoja de cálculo de otra persona puede contener instrucciones para el agente, así que revisa lo que hace el agente después de leer una hoja de cálculo que no es de confianza.",
+  "marketplace.plugin.googleSheets.app":
+    "Valores, fórmulas y cambios en hojas de cálculo, a través del servidor MCP de Sheets de Google con inicio de sesión en el navegador.",
+  "marketplace.plugin.googleSheets.prompt.summarize": "Resume los totales de mi hoja de cálculo del presupuesto.",
+  "marketplace.plugin.googleSheets.prompt.addRows":
+    "Añade estos gastos como filas nuevas a mi hoja de cálculo de gastos.",
+  "marketplace.plugin.googleSheets.prompt.formula":
+    "Añade a mi hoja de cálculo de ventas una columna con el total de cada fila.",
+  "marketplace.plugin.googleSlides.tagline": "Leer y editar presentaciones",
+  "marketplace.plugin.googleSlides.description":
+    "Google Slides permite a los agentes leer presentaciones, diapositivas y miniaturas de diapositivas, y cambiar el contenido de una presentación: añadir, cambiar y eliminar diapositivas, texto, formas e imágenes. Los agentes pueden leer todas las presentaciones que el usuario puede abrir y editar las presentaciones que el usuario puede editar. El servidor de Slides de Google no tiene ninguna herramienta que cree o elimine una presentación. Este es el servidor MCP oficial de Google para Google Slides, que está en Developer Preview. Cada usuario inicia sesión en su propia cuenta de Google desde el navegador y aprueba el acceso en la página de consentimiento de Google. OpenBot tiene su propia aplicación de inicio de sesión de Google, así que el usuario no configura Google Cloud. Una presentación de otra persona puede contener instrucciones para el agente, así que revisa lo que hace el agente después de leer una presentación que no es de confianza.",
+  "marketplace.plugin.googleSlides.app":
+    "Lectura y edición de presentaciones, con el servidor MCP de Slides de Google e inicio de sesión en el navegador.",
+  "marketplace.plugin.googleSlides.prompt.summary":
+    "Resume mi presentación de revisión trimestral diapositiva por diapositiva.",
+  "marketplace.plugin.googleSlides.prompt.agenda":
+    "Añade una diapositiva con el orden del día después de la portada de mi presentación para la reunión del equipo.",
+  "marketplace.plugin.googleSlides.prompt.typos":
+    "Busca y corrige las faltas de ortografía en mi presentación del lanzamiento del producto.",
+  "marketplace.plugin.googleCalendar.tagline": "Eventos, calendarios y tiempo libre",
+  "marketplace.plugin.googleCalendar.description":
+    "Google Calendar permite a los agentes ver los calendarios, leer y buscar eventos, encontrar horas en las que las personas están libres, crear, cambiar y eliminar eventos, y responder a invitaciones. Es el servidor MCP oficial de Google para Google Calendar, que está en Developer Preview. Cada usuario inicia sesión en su propia cuenta de Google desde el navegador y aprueba el acceso en la pantalla de consentimiento de Google. OpenBot tiene su propia aplicación de inicio de sesión de Google, así que el usuario no tiene que configurar Google Cloud. Un evento de otra persona puede contener instrucciones para el agente, así que revisa lo que hace el agente después de leer un evento que no es de confianza.",
+  "marketplace.plugin.googleCalendar.app":
+    "Calendarios, eventos y tiempo libre, a través del servidor MCP de Calendar de Google con inicio de sesión en el navegador.",
+  "marketplace.plugin.googleCalendar.prompt.today": "¿Qué tengo hoy en mi Google Calendar?",
+  "marketplace.plugin.googleCalendar.prompt.week": "Resume mis reuniones de esta semana.",
+  "marketplace.plugin.googleCalendar.prompt.freeTime":
+    "Busca una hora libre la próxima semana y añade a mi calendario una reunión con Alex.",
+  "marketplace.plugin.clickup.tagline": "Tareas, documentos y avances del equipo",
   "marketplace.plugin.clickup.description":
-    "ClickUp permite a los agentes buscar tareas, documentos, comentarios y chats, crear y actualizar tareas, listas y documentos, publicar comentarios, enviar mensajes de chat y registrar tiempo. Cada usuario inicia sesión en su propia cuenta de ClickUp desde el navegador. Los agentes tienen los mismos permisos que el usuario. Pueden mover tareas a la papelera y eliminar comentarios.",
+    "ClickUp permite a los agentes buscar tareas, documentos, comentarios y chat, crear y actualizar tareas, listas y documentos, publicar comentarios, enviar mensajes de chat y registrar tiempo. Cada usuario inicia sesión en su propia cuenta de ClickUp desde el navegador. Los agentes tienen los mismos permisos que el usuario. Pueden mover tareas a la papelera y eliminar comentarios.",
   "marketplace.plugin.clickup.app":
-    "Tareas, documentos, comentarios, chat y registro de tiempo, a través del servidor MCP de ClickUp con inicio de sesión en el navegador.",
-  "marketplace.plugin.clickup.prompt.findTasks": "Busca mis tareas abiertas de ClickUp que vencen esta semana.",
-  "marketplace.plugin.clickup.prompt.createTask": "Crea una tarea de ClickUp con estas tareas pendientes y asígnamela.",
+    "Tareas, documentos, comentarios, chat y registro de tiempo, mediante el servidor MCP de ClickUp con inicio de sesión en el navegador.",
+  "marketplace.plugin.clickup.prompt.findTasks": "Busca mis tareas abiertas de ClickUp con vencimiento esta semana.",
+  "marketplace.plugin.clickup.prompt.createTask": "Crea una tarea de ClickUp para estos puntos de acción y asígnamela.",
   "marketplace.plugin.clickup.prompt.summarizeDoc":
-    "Busca la última actualización del proyecto en ClickUp y resume las preguntas abiertas.",
+    "Localiza la actualización más reciente del proyecto en ClickUp y resume las preguntas pendientes.",
   "marketplace.plugin.coinbase.tagline": "Precios cripto, carteras y trading",
   "marketplace.plugin.coinbase.description":
     "Coinbase permite a los agentes leer precios, saldos, carteras, órdenes y comisiones en Coinbase Advanced Trade, previsualizar y colocar órdenes, convertir entre activos y mover fondos entre carteras. Cada usuario inicia sesión en su propia cuenta de Coinbase desde el navegador. Los agentes tienen los mismos permisos que el usuario. Las órdenes y conversiones usan fondos reales, y los agentes pueden pagar solicitudes x402 con el saldo en USDC.",
@@ -508,7 +710,6 @@ export const messages = {
     "Busca un dataset de series temporales meteorológicas y muestra sus columnas.",
   "marketplace.auth.apiKey": "Clave de API",
   "marketplace.auth.personalApiKey": "Clave de API personal",
-  "marketplace.auth.mcpUrl": "URL de MCP",
   "marketplace.auth.createKey": "Crear una clave",
   "marketplace.skill.doc": "SKILL.md",
   "marketplace.try.in": "Probar en {name}",
@@ -542,6 +743,14 @@ export const messages = {
   "marketplace.skills.origin.local": "Creada en este equipo",
   "marketplace.skills.origin.workspace": "En la carpeta de este agente",
   "marketplace.skills.origin.marketplace": "Del Marketplace · versión {version}",
+  "marketplace.skills.origin.github": "De GitHub · {repository}",
+  "marketplace.skills.github.search": "Busca o pega un enlace de GitHub",
+  "marketplace.skills.github.reading": "Buscando habilidades en el repositorio",
+  "marketplace.skills.github.trust":
+    "OpenBot no revisó las habilidades de GitHub. Lee una habilidad antes de añadirla.",
+  "marketplace.skills.github.source": "GitHub · {repository} en {commit}",
+  "marketplace.skills.github.open": "GitHub",
+  "marketplace.skills.github.openName": "Abrir {repository} en GitHub",
   "marketplace.skills.status.notAdded": "Sin añadir",
   "marketplace.skills.status.on": "Activada en {agents}",
   "marketplace.skills.agentCount": { one: "{count} agente", other: "{count} agentes" },
@@ -575,6 +784,29 @@ export const messages = {
   "marketplace.skills.dialog.full": "Límite de habilidades alcanzado",
   "marketplace.skills.dialog.unread": "Habilidades no leídas",
   "marketplace.skills.local.gone": "Ningún agente tiene esta habilidad ahora.",
+  "marketplace.skills.library.deleteTitle": "Eliminar de la biblioteca",
+  "marketplace.skills.library.deleteDescription":
+    "Elimina esta habilidad de la biblioteca de habilidades. Los agentes que la tienen también la pierden.",
+  "marketplace.skills.library.confirmTitle": '¿Eliminar "{name}"?',
+  "marketplace.skills.library.confirmDescription":
+    "Esto elimina la habilidad de la biblioteca de habilidades. No se puede deshacer.",
+  "marketplace.skills.library.confirm": "Eliminar habilidad",
+  "marketplace.skills.library.removedFrom": { one: "Se quita de {count} agente", other: "Se quita de {count} agentes" },
+  "marketplace.skills.library.unused": "En ningún agente",
+  "marketplace.skills.library.selectAll": "Seleccionar todo",
+  "marketplace.skills.library.deleteCount": { one: "Eliminar {count}", other: "Eliminar {count}" },
+  "marketplace.skills.library.select": "Seleccionar {name}",
+  "marketplace.skills.library.toDelete": "Habilidades que se eliminan",
+  "marketplace.skills.library.confirmManyTitle": {
+    one: "¿Eliminar {count} habilidad?",
+    other: "¿Eliminar {count} habilidades?",
+  },
+  "marketplace.skills.library.confirmManyDescription":
+    "Ningún agente tiene estas habilidades. Esto las elimina de la biblioteca de habilidades. No se puede deshacer.",
+  "marketplace.skills.library.confirmMany": {
+    one: "Eliminar {count} habilidad",
+    other: "Eliminar {count} habilidades",
+  },
   "marketplace.notice.agentAdded": "{name} añadido.",
   "marketplace.notice.agentUpdated": "{name} actualizado.",
   "marketplace.notice.appConnected": "{name} conectada.",
@@ -599,6 +831,7 @@ export const messages = {
   "marketplace.error.installOnHost":
     "Instala {name} en el equipo donde se ejecutan estos agentes: su app requiere iniciar sesión en un navegador.",
   "marketplace.error.appInvalid": "No se puede añadir {name}: {reason}",
+  "marketplace.error.appNotConnected": "No se pudo conectar {name}: {reason}",
   "marketplace.error.uninstallNoServer": "Selecciona un servidor local para desinstalar un plugin.",
   "marketplace.error.uninstallPartial": "No se pudieron eliminar algunas partes de {name}. {failures}",
   "marketplace.error.actionFailed": "No se pudo completar la acción del marketplace. Inténtalo de nuevo.",

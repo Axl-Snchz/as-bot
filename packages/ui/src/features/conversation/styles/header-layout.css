@@ -10,6 +10,72 @@
   background: transparent;
 }
 
+.tab-shape {
+  --tab-shape-curve: var(--openbot-radius-md);
+
+  position: absolute;
+  z-index: -1;
+  top: var(--tab-shape-top, 0);
+  left: var(--tab-shape-left, 0);
+  right: var(--tab-shape-right, 100%);
+  display: none;
+  height: var(--tab-shape-height, 0);
+  border: 1px solid var(--openbot-border);
+  border-bottom: 0;
+  border-start-start-radius: var(--openbot-radius-md);
+  border-start-end-radius: var(--openbot-radius-md);
+  background: var(--tab-shape-fill);
+  pointer-events: none;
+  transition:
+    left var(--openbot-duration-overlay) var(--openbot-ease-out) var(--tab-shape-start-delay, 0ms),
+    right var(--openbot-duration-overlay) var(--openbot-ease-out) var(--tab-shape-end-delay, 0ms);
+  -webkit-app-region: initial;
+}
+
+.tab-shape:is([data-hidden], [data-instant]) {
+  transition: none;
+}
+
+.tab-shape[data-hidden] {
+  visibility: hidden;
+}
+
+.tab-shape::before,
+.tab-shape::after {
+  --tab-shape-edge-start: calc(var(--tab-shape-curve) - 0.2px);
+  --tab-shape-edge-end: calc(var(--tab-shape-curve) + 1.2px);
+
+  position: absolute;
+  bottom: 0;
+  width: calc(var(--tab-shape-curve) + 1px);
+  height: calc(var(--tab-shape-curve) + 1px);
+  background:
+    radial-gradient(
+      circle at var(--tab-shape-corner-x) 0,
+      transparent var(--tab-shape-edge-start),
+      var(--openbot-border) calc(var(--tab-shape-curve) + 0.2px) calc(var(--tab-shape-curve) + 0.8px),
+      transparent var(--tab-shape-edge-end)
+    ),
+    radial-gradient(
+      circle at var(--tab-shape-corner-x) 0,
+      transparent var(--tab-shape-edge-start),
+      var(--tab-shape-fill) calc(var(--tab-shape-curve) + 0.2px)
+    );
+  content: "";
+}
+
+.tab-shape::before {
+  --tab-shape-corner-x: 0%;
+
+  right: 100%;
+}
+
+.tab-shape::after {
+  --tab-shape-corner-x: 100%;
+
+  left: 100%;
+}
+
 .conversation-heading-group {
   display: flex;
   min-width: 0;
@@ -38,7 +104,6 @@
   height: var(--openbot-icon-md);
   flex: 0 0 auto;
   margin-inline-start: 11px;
-  stroke-width: var(--openbot-icon-stroke);
 }
 
 .chat-search .chat-search-input {
@@ -90,7 +155,6 @@
 .chat-search-button svg {
   width: var(--openbot-icon-md);
   height: var(--openbot-icon-md);
-  stroke-width: var(--openbot-icon-stroke);
 }
 
 .chat-search .chat-search-close {

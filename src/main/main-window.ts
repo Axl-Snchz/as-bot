@@ -1,15 +1,3 @@
-import { Effect } from "effect";
-/**
- * Every `BrowserWindow` the desktop app opens, the renderer URLs they load, and the application
- * menu. It is the one surface that legitimately keeps a mutable window handle: macOS destroys the
- * main window when the user closes it and rebuilds it on `activate`, so `holder.current` is null
- * for real stretches of a running app rather than only during startup.
- *
- * `getServices` is the single lazy accessor left on this surface, and it is lazy for the same
- * honest reason: `createWindow` runs at the top of `app.whenReady()`, before
- * `createApplicationServices` has built anything. Every other dependency arrives as a value.
- */
-
 import { join } from "node:path";
 import {
   type AgentSummary,
@@ -17,6 +5,8 @@ import {
   type CentralAuthState,
   type ChatWindowTarget,
   type ComputerUseHighlightPlacement,
+  type DashboardWindowTarget,
+  type EmailWindowTarget,
   type HostStatus,
   IPC_ENDPOINTS,
   LOCAL_SERVER_ID,
@@ -24,12 +14,16 @@ import {
   type QuitGuard,
 } from "@openbot/contracts/ipc";
 import type { AppTextKey, AppTranslate, LayoutDirection } from "@openbot/i18n";
+import { sourceText } from "@openbot/i18n/source";
+import { createOpenBotLogger, toLogValue } from "@openbot/logging";
+import { Effect } from "effect";
 import {
   app,
   BrowserWindow,
   clipboard,
   type Display,
   dialog,
+  type Event as ElectronEvent,
   type Input,
   Menu,
   type MenuItemConstructorOptions,
@@ -50,12 +44,30 @@ import {
   isSelectAllShortcut,
   isToggleDevToolsShortcut,
 } from "../backend/browser-shortcuts";
+import { allowPinchZoom } from "../backend/pinch-zoom";
 import type { HighlightDisplay } from "./computer-use-highlight-window";
+import type { PermissionGuide } from "./computer-use-permission-help-window";
 import { shouldShowDevelopmentWindow } from "./development-profile";
 import { dynamicIslandNotchSizeForDisplay } from "./dynamic-island-window";
 import { type InterfaceSizeService, type InterfaceSizeStep, interfaceSizeShortcut } from "./interface-size-service";
 import { withLocalHostSummary } from "./ipc/team-handlers";
-import { hidePanelFromWindowSwitchers, preventPanelActivation } from "./mac-panel-activation";
+import { keepOverlayOnAllHyprlandWorkspaces } from "./linux-hyprland-overlay";
+import {
+  desktopLayoutZoomFactor,
+  NARROWEST_LAYOUT_WIDTH,
+  onTilingLinuxDesktop,
+  windowMinimumSize,
+} from "./linux-tiling-desktop";
+import { usesX11Windows } from "./linux-wayland-output";
+import { isMacDockHidden, keepDockWhileWindowShows, showMacDock } from "./mac-dock";
+import {
+  hidePanelFromWindowSwitchers,
+  keepPanelStationary,
+  keepPanelThroughAppHide,
+  preventPanelActivation,
+  showPanelWithoutAnimation,
+} from "./mac-panel-activation";
+import { frontSystemSettingsWindow, type SettingsWindow } from "./mac-system-settings-window";
 import {
   createMainWindowBoundsRecorder,
   presentMainWindow,
@@ -69,19 +81,17 @@ import type { RemoteWorkflowError } from "./remote-service-effects";
 import { sendToRenderer } from "./renderer-ipc";
 import { isTrustedRendererUrl } from "./trusted-renderer";
 import type { UpdateService } from "./update-service";
-import { followAppearance, followWindowGlass, glassWindowOptions, windowBackgroundColor } from "./window-appearance";
+import { followWindowGlass, glassWindowOptions } from "./window-appearance";
 import { followWindowButtonSide, WINDOW_BUTTON_INSET } from "./window-buttons";
 
-/** The dark background of the main and setup windows, under the page's own canvas. */
 const MAIN_WINDOW_DARK_BACKGROUND = "#0b0d0e";
+const logger = createOpenBotLogger("main-window");
 
-/**
- * The main window loads its page again when the renderer stops, as many times as this in
- * `RENDERER_RELOAD_WINDOW_MS`. A page that stops each time it loads then ends as it did before.
- */
+const FIRST_LOAD_ATTEMPTS = 3;
+const SANDBOXED_RENDERER_BLOCKED_EXIT_CODE = -2147483645;
 const RENDERER_RELOAD_MAX = 3;
 const RENDERER_RELOAD_WINDOW_MS = 60_000;
-/** A clean exit or a launch failure is not a page that stopped while in use. */
+const RESTARTED_RENDERER_QUERY = "restarted";
 const RELOADABLE_RENDERER_EXITS: ReadonlySet<RenderProcessGoneDetails["reason"]> = new Set([
   "crashed",
   "oom",
@@ -89,11 +99,6 @@ const RELOADABLE_RENDERER_EXITS: ReadonlySet<RenderProcessGoneDetails["reason"]>
   "abnormal-exit",
 ]);
 
-/**
- * What the window surface reads off the running application. Deliberately narrower than
- * `ApplicationServices`: keeping it structural is what lets the composition root import this
- * module without this module importing it back.
- */
 interface MainWindowApplicationServices {
   browser: BrowserHost;
   centralAuth: { getState(): CentralAuthState };
@@ -102,11 +107,6 @@ interface MainWindowApplicationServices {
   interfaceSize: InterfaceSizeService;
 }
 
-/**
- * The chat menu's edit entries. They are not Electron roles: a role's label does not follow the
- * app's own language setting, and a role acts on whichever window has focus. Each entry runs on its
- * own window's contents instead, and its accelerator is only the shortcut hint shown beside the label.
- */
 const CHAT_EDIT_ACTIONS = {
   undo: { label: "menu.undo", accelerator: "CommandOrControl+Z", run: (contents) => contents.undo() },
   redo: {
@@ -129,7 +129,8 @@ const CHAT_EDIT_ACTIONS = {
   { label: AppTextKey; accelerator: string | undefined; run: (contents: WebContents) => void }
 >;
 
-/** The two handles that outlive any one window, so `activate` can rebuild into the same slot. */
+const MAIN_WINDOW_MINIMUM_SIZE = { minWidth: NARROWEST_LAYOUT_WIDTH, minHeight: 480 } as const;
+
 export interface MainWindowHolder {
   current: BrowserWindow | null;
   load: Promise<BrowserWindow> | null;
@@ -146,47 +147,40 @@ export interface MainWindowContext {
   developmentProfile: string | null;
   developmentRemoteRole: "host" | "client" | null;
   developmentTestClientEnabled: boolean;
-  /** A function, not a flag: the window is built long before the first quit is requested. */
+  server: boolean;
+  stopsFirstRenderer: boolean;
   isQuitting: () => boolean;
-  /** A function, not a value: the user can change the choice while the window is open. */
   keepRunningInBackground: () => boolean;
-  /** A function, not a value: nothing exists yet when the first window is created. */
   getServices: () => MainWindowApplicationServices | null;
-  /** A function, not a value: the saved language is read after the first window opens. */
   getTranslate: () => AppTranslate;
-  /** A function, not a value: the user can change the language while the window is open. */
   getLayoutDirection: () => LayoutDirection;
-  /** A renderer load or committed document navigation resets delivery of queued links. */
   onRendererLoadStarted: () => void;
-  /** Main must release resources when a renderer can no longer run its own cleanup. */
   onRendererGone: () => void;
-  /** Where the entry point attaches the Windows session-end handlers, which read its own flags. */
   onMainWindowCreated: (window: BrowserWindow) => void;
   reportError: (message: string, error: unknown) => void;
-  /** Quits after `Cmd + Q` was held or pressed twice in a window. See `createQuitShortcut`. */
   quitFromShortcut: () => void;
-  /** The agents that a quit stops, here and on the servers on this computer. See `createQuitShortcut`. */
   workingAgents: () => AgentSummary[];
-  /** A function, not a value: the user can change the choice while the window is open. */
   quitGuard: () => QuitGuard;
+  onHiddenWhileWorking: (hidden: boolean) => void;
 }
+
+export class BlockedWindowError extends Error {}
 
 export interface MainWindowController {
   getMainWindow: () => BrowserWindow | null;
-  /** The windows that each show one chat. They get the same live events as the main window. */
   getChatWindows: () => BrowserWindow[];
-  /** The chats that have a window, for the marks in the main window's sidebar. */
+  getSecondaryWindows: () => BrowserWindow[];
+  applyInterfaceSize: (zoomFactor: number) => void;
+  chatWindowTarget: (window: BrowserWindow) => ChatWindowTarget | null;
   chatWindowTargets: () => ChatWindowTarget[];
   openChatWindow: (target: ChatWindowTarget) => void;
+  openEmailWindow: (target: EmailWindowTarget) => void;
+  openDashboardWindow: (target: DashboardWindowTarget) => void;
   openMainWindow: () => BrowserWindow;
   ensureMainWindow: () => Promise<BrowserWindow>;
   loadRenderer: (window: BrowserWindow) => Promise<void>;
   restoreMainWindowBounds: () => Effect.Effect<void>;
   flushMainWindowBounds: () => Effect.Effect<void, RemoteWorkflowError>;
-  /**
-   * For a view in a window, such as the browser dock: true when the key is part of `Cmd + Q`, and
-   * the view must then stop it. See `createQuitShortcut`.
-   */
   handleQuitShortcut: (window: BrowserWindow, input: Input) => boolean;
 }
 
@@ -197,6 +191,8 @@ export function createMainWindowController({
   developmentProfile,
   developmentRemoteRole,
   developmentTestClientEnabled,
+  server,
+  stopsFirstRenderer,
   isQuitting,
   keepRunningInBackground,
   getServices,
@@ -209,6 +205,7 @@ export function createMainWindowController({
   quitFromShortcut,
   workingAgents,
   quitGuard,
+  onHiddenWhileWorking,
 }: MainWindowContext): MainWindowController {
   const quitShortcut =
     process.platform === "darwin"
@@ -228,20 +225,131 @@ export function createMainWindowController({
       reportError,
     });
   let rendererReloadTimes: number[] = [];
+  let firstLoadPending = false;
+  let firstLoadRendererExits: boolean[] = [];
+  let firstRendererStopped = false;
+  let rendererStoppedDialogOpen = false;
+  let closeConfirmationOpen = false;
+  let closeConfirmed = false;
+
+  function reloadStoppedRenderer(window: BrowserWindow): void {
+    setImmediate(() => {
+      if (window.isDestroyed()) return;
+      loadRenderer(window, { restarted: true }).catch((error: unknown) =>
+        reportError("Could not reload the main window after its renderer stopped", error),
+      );
+    });
+  }
+
+  function askAfterRendererStopped(window: BrowserWindow): void {
+    if (rendererStoppedDialogOpen || window.isDestroyed() || !window.webContents.isCrashed()) return;
+    if (!window.isVisible()) {
+      window.once("show", () => askAfterRendererStopped(window));
+      return;
+    }
+    const translate = getTranslate();
+    rendererStoppedDialogOpen = true;
+    void dialog
+      .showMessageBox(window, {
+        type: "warning",
+        message: translate("window.rendererStoppedTitle"),
+        detail: translate("window.rendererStoppedBody"),
+        buttons: [translate("window.rendererStoppedReload"), translate("menu.quitConfirm")],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        if (window.isDestroyed() || isQuitting()) return;
+        if (response === 1) {
+          app.quit();
+          return;
+        }
+        rendererReloadTimes = [];
+        reloadStoppedRenderer(window);
+      })
+      .catch((error: unknown) => reportError("Unable to ask after the main window stopped:", error))
+      .finally(() => {
+        rendererStoppedDialogOpen = false;
+      });
+  }
+
+  function confirmCloseWhileWorking(window: BrowserWindow): void {
+    const translate = getTranslate();
+    closeConfirmationOpen = true;
+    void dialog
+      .showMessageBox(window, {
+        type: "question",
+        message: translate("menu.closeWorkingTitle", { count: workingAgents().length }),
+        detail: translate("menu.closeWorkingBody"),
+        buttons: [translate("menu.closeKeepRunning"), translate("menu.quitConfirm"), translate("common.cancel")],
+        defaultId: 0,
+        cancelId: 2,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        if (window.isDestroyed()) return;
+        if (response === 0) {
+          rememberMainWindowBounds(window.getNormalBounds());
+          getServices()?.browser.releaseUserControlHeldBy({ kind: "local" });
+          onHiddenWhileWorking(true);
+          hideAfterFullScreen(window);
+        } else if (response === 1) {
+          closeConfirmed = true;
+          window.close();
+        }
+      })
+      .catch((error: unknown) => reportError("Unable to ask before the main window closes:", error))
+      .finally(() => {
+        closeConfirmationOpen = false;
+      });
+  }
+
+  function hideAfterFullScreen(window: BrowserWindow): void {
+    cancelFullScreenHide(window);
+    if (process.platform !== "darwin" || !window.isFullScreen()) {
+      window.hide();
+      return;
+    }
+    const hide = () => {
+      pendingFullScreenHides.delete(window);
+      if (!window.isDestroyed() && !window.isFullScreen()) window.hide();
+    };
+    pendingFullScreenHides.set(window, hide);
+    window.once("leave-full-screen", hide);
+    window.setFullScreen(false);
+  }
+
+  function applyMainWindowMinimumSize(window: BrowserWindow): void {
+    const interfaceSize = getServices()?.interfaceSize;
+    if (!interfaceSize || window.isDestroyed()) return;
+    const { minWidth, minHeight } = windowMinimumSize(MAIN_WINDOW_MINIMUM_SIZE);
+    window.setMinimumSize(
+      Math.ceil(minWidth * interfaceSize.zoomFactor),
+      Math.ceil(minHeight * interfaceSize.zoomFactor),
+    );
+  }
+
+  function applyMainWindowZoom(window: BrowserWindow): void {
+    const interfaceSize = getServices()?.interfaceSize;
+    if (!interfaceSize || window.isDestroyed()) return;
+    const zoom = desktopLayoutZoomFactor(window.getContentBounds().width, interfaceSize.zoomFactor);
+    if (window.webContents.getZoomFactor() !== zoom) window.webContents.setZoomFactor(zoom);
+  }
 
   function createWindow(): BrowserWindow {
     const cursor = screen.getCursorScreenPoint();
+    const minimumSize = windowMinimumSize(MAIN_WINDOW_MINIMUM_SIZE);
     const bounds = resolveMainWindowBounds(
       currentMainWindowBounds(),
       screen.getAllDisplays().map((display) => display.workArea),
       screen.getDisplayNearestPoint(cursor).workArea,
       { width: 1200, height: 820 },
-      { width: 960, height: 640 },
+      { width: minimumSize.minWidth, height: minimumSize.minHeight },
     );
     const window = new BrowserWindow({
       ...bounds,
-      minWidth: 960,
-      minHeight: 640,
+      ...minimumSize,
       show: false,
       ...glassWindowOptions(MAIN_WINDOW_DARK_BACKGROUND),
       title:
@@ -249,12 +357,6 @@ export function createMainWindowController({
           ? getTranslate()("window.localClientTitle")
           : getTranslate()("window.localHostTitle"),
       icon: appIconPath,
-      // The dots are drawn over the renderer, so this position is a layout value, not a chrome
-      // detail. macOS spaces the three 13px dots 23px apart, so the group is 59px wide: x 12 leaves
-      // it 11px clear of the 82px where the top row's first control starts, in the app frame and in
-      // the full-bleed browser header alike, and y 13 puts its centre line within half a pixel of
-      // both of those rows. The setup window below uses the same offsets. In a right-to-left language
-      // the group is at the top right with the same offsets (`window-buttons.ts`).
       ...(process.platform === "darwin"
         ? { titleBarStyle: "hidden" as const, trafficLightPosition: WINDOW_BUTTON_INSET }
         : {}),
@@ -265,6 +367,7 @@ export function createMainWindowController({
         sandbox: true,
         nodeIntegration: false,
         webSecurity: true,
+        backgroundThrottling: !backgroundWindows,
       },
     });
     hideMenuBar(window);
@@ -272,71 +375,70 @@ export function createMainWindowController({
 
     window.once("ready-to-show", () => {
       performance.mark("openbot:window-ready");
-      if (
-        !windowsKeptHidden &&
-        shouldShowDevelopmentWindow({
-          remoteRole: developmentRemoteRole,
-          testClientEnabled: developmentTestClientEnabled,
-        })
-      ) {
-        window.show();
+      if (startWindowsShow(developmentRemoteRole, developmentTestClientEnabled)) {
+        if (backgroundWindows) window.showInactive();
+        else window.show();
       }
     });
     window.on("close", (event) => {
+      if (
+        process.platform !== "darwin" &&
+        !keepRunningInBackground() &&
+        !isQuitting() &&
+        !closeConfirmed &&
+        workingAgents().length > 0
+      ) {
+        event.preventDefault();
+        if (!closeConfirmationOpen) confirmCloseWhileWorking(window);
+        return;
+      }
       rememberMainWindowBounds(window.getNormalBounds());
-      // Nobody can use a tab without the window, so the agents waiting on it continue.
       getServices()?.browser.releaseUserControlHeldBy({ kind: "local" });
-      // The hidden renderer owns the cross-host Dynamic Island coordinator and must outlive its visible
-      // window. On Windows and Linux the user chooses it, and the tray icon is the way back. On macOS
-      // the Dock icon is the way back, and the menu bar icon too when the user chooses it. The Dock
-      // icon stays, so its dot shows that OpenBot still runs.
       if ((process.platform === "darwin" || keepRunningInBackground()) && !isQuitting()) {
         event.preventDefault();
-        window.hide();
+        hideAfterFullScreen(window);
       }
     });
+    window.on("show", () => onHiddenWhileWorking(false));
     onMainWindowCreated(window);
+    keepDockWhileWindowShows(window);
     window.on("closed", () => {
       if (holder.current === window) holder.current = null;
-      // A chat window is a second view of a chat in the main window, so it does not outlive it.
       for (const chat of chatWindows.values()) chat.window.close();
+      for (const email of emailWindows.values()) email.close();
+      for (const dashboard of dashboardWindows.values()) dashboard.close();
     });
     window.on("move", () => rememberMainWindowBounds(window.getNormalBounds()));
-    window.on("resize", () => rememberMainWindowBounds(window.getNormalBounds()));
+    window.on("resize", () => {
+      rememberMainWindowBounds(window.getNormalBounds());
+      applyMainWindowZoom(window);
+    });
 
+    if (onTilingLinuxDesktop) window.webContents.setZoomMode("isolated");
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    // A started navigation can still be cancelled without replacing the live renderer.
     window.webContents.on("did-navigate", onRendererLoadStarted);
-    // Chromium keeps a zoom level for each origin, and the first load sets the origin, so the saved
-    // size is applied on each navigation rather than once when the window is made.
     window.webContents.on("did-navigate", () => {
-      const interfaceSize = getServices()?.interfaceSize;
-      if (interfaceSize) window.webContents.setZoomFactor(interfaceSize.zoomFactor);
+      applyMainWindowZoom(window);
+      applyMainWindowMinimumSize(window);
     });
     window.webContents.on("render-process-gone", onRendererGone);
     window.webContents.once("destroyed", onRendererGone);
-    // A dead page gets no keys, so Ctrl+R cannot reach the Reload item on Windows and Linux, and the
-    // window stayed white until a restart (#4696). The agents keep running in main.
     window.webContents.on("render-process-gone", (_event, details) => {
+      logger.warn("The main window renderer stopped.", { reason: details.reason, exitCode: details.exitCode });
+      if (firstLoadPending) firstLoadRendererExits.push(isBlockedSandboxedRenderer(details));
       const now = Date.now();
       rendererReloadTimes = rendererReloadTimes.filter((time) => now - time < RENDERER_RELOAD_WINDOW_MS);
-      if (
-        isQuitting() ||
-        window.isDestroyed() ||
-        !RELOADABLE_RENDERER_EXITS.has(details.reason) ||
-        rendererReloadTimes.length >= RENDERER_RELOAD_MAX
-      ) {
+      if (isQuitting() || window.isDestroyed() || firstLoadPending || !RELOADABLE_RENDERER_EXITS.has(details.reason))
+        return;
+      if (rendererReloadTimes.length >= RENDERER_RELOAD_MAX) {
+        askAfterRendererStopped(window);
         return;
       }
       rendererReloadTimes.push(now);
-      setImmediate(() => {
-        if (window.isDestroyed()) return;
-        loadRenderer(window).catch((error: unknown) =>
-          reportError("Could not reload the main window after its renderer stopped", error),
-        );
-      });
+      reloadStoppedRenderer(window);
     });
     attachAppInput(window, getServices, getTranslate, { closesBrowserTabs: true, quitShortcut });
+    allowPinchZoom(window.webContents);
     followWindowButtonSide(window, getLayoutDirection);
     window.webContents.on("will-navigate", (event, targetUrl) => {
       if (!isTrustedRendererUrl(targetUrl)) event.preventDefault();
@@ -347,10 +449,6 @@ export function createMainWindowController({
         Effect.runFork(services.remoteServers.refreshRuntimeSnapshots());
       }
     });
-    // `sendToRenderer` drops an event while the page loads, and the page still counts as loading in
-    // `did-finish-load`. A page that read `loading` and then missed the settled account would show
-    // the connecting screen until a restart. A page that read a server before it came online would
-    // keep it offline and not load its workspace (#5004).
     window.webContents.on("did-stop-loading", () => {
       const services = getServices();
       if (!services) return;
@@ -365,7 +463,6 @@ export function createMainWindowController({
     return window;
   }
 
-  /** Keyed by `chatWindowKey`. A chat has one window at most. */
   const chatWindows = new Map<string, { target: ChatWindowTarget; window: BrowserWindow }>();
 
   function chatWindowTargets(): ChatWindowTarget[] {
@@ -378,23 +475,47 @@ export function createMainWindowController({
     getServices()?.remoteServers.setChatWindowServers(new Set(targets.map((target) => target.serverId)));
   }
 
-  function openChatWindow(target: ChatWindowTarget): void {
-    const key = chatWindowKey(target);
-    const existing = chatWindows.get(key)?.window;
-    if (existing && !existing.isDestroyed()) {
-      if (existing.isMinimized()) existing.restore();
-      existing.show();
-      existing.focus();
-      return;
-    }
+  const emailWindows = new Map<string, BrowserWindow>();
+
+  function emailWindowList(): BrowserWindow[] {
+    return [...emailWindows.values()].filter((window) => !window.isDestroyed());
+  }
+
+  const dashboardWindows = new Map<string, BrowserWindow>();
+
+  function dashboardWindowList(): BrowserWindow[] {
+    return [...dashboardWindows.values()].filter((window) => !window.isDestroyed());
+  }
+
+  function secondaryWindowList(): BrowserWindow[] {
+    return [...chatWindowList(), ...emailWindowList(), ...dashboardWindowList()];
+  }
+
+  function chatWindowList(): BrowserWindow[] {
+    return [...chatWindows.values()].map((chat) => chat.window).filter((window) => !window.isDestroyed());
+  }
+
+  function focusExistingWindow(window: BrowserWindow | undefined): boolean {
+    if (!window || window.isDestroyed()) return false;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    return true;
+  }
+
+  function createSecondaryWindow(options: {
+    width: number;
+    height: number;
+    minWidth: number;
+    minHeight: number;
+    onClosed: () => void;
+  }): BrowserWindow {
     const window = new BrowserWindow({
-      width: 560,
-      height: 760,
-      minWidth: 380,
-      minHeight: 480,
+      width: options.width,
+      height: options.height,
+      ...windowMinimumSize({ minWidth: options.minWidth, minHeight: options.minHeight }),
       show: false,
       ...glassWindowOptions(MAIN_WINDOW_DARK_BACKGROUND),
-      // The page sets the chat name as its title when it loads.
       title: getTranslate()("window.localHostTitle"),
       icon: appIconPath,
       ...(process.platform === "darwin"
@@ -411,13 +532,9 @@ export function createMainWindowController({
     });
     hideMenuBar(window);
     followWindowGlass(window, MAIN_WINDOW_DARK_BACKGROUND);
-    chatWindows.set(key, { target: { serverId: target.serverId, agentId: target.agentId }, window });
     window.once("ready-to-show", () => window.show());
-    window.on("closed", () => {
-      if (chatWindows.get(key)?.window === window) chatWindows.delete(key);
-      announceChatWindows();
-    });
-    // Focus cannot bring back a crashed page. The main window still shows the chat.
+    window.on("closed", options.onClosed);
+    keepDockWhileWindowShows(window);
     window.webContents.on("render-process-gone", () => {
       if (!window.isDestroyed()) window.destroy();
     });
@@ -430,16 +547,71 @@ export function createMainWindowController({
       if (interfaceSize) window.webContents.setZoomFactor(interfaceSize.zoomFactor);
     });
     attachAppInput(window, getServices, getTranslate, { closesBrowserTabs: false, quitShortcut });
+    allowPinchZoom(window.webContents);
     followWindowButtonSide(window, getLayoutDirection);
-    announceChatWindows();
+    return window;
+  }
+
+  function loadSecondaryWindow(window: BrowserWindow, query: Record<string, string>, failure: string): void {
     const url = appRendererUrl(process.env.ELECTRON_RENDERER_URL);
-    url.searchParams.set("window", "chat");
-    url.searchParams.set("server", target.serverId);
-    url.searchParams.set("agent", target.agentId);
+    for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
     window.loadURL(url.toString()).catch((error: unknown) => {
-      reportError("Could not load the chat window", error);
+      reportError(failure, error);
       if (!window.isDestroyed()) window.destroy();
     });
+  }
+
+  function openChatWindow(target: ChatWindowTarget): void {
+    const key = chatWindowKey(target);
+    if (focusExistingWindow(chatWindows.get(key)?.window)) return;
+    const query = { window: "chat", server: target.serverId, agent: target.agentId };
+    const window = createSecondaryWindow({
+      width: 560,
+      height: 760,
+      minWidth: 380,
+      minHeight: 480,
+      onClosed: () => {
+        if (chatWindows.get(key)?.window === window) chatWindows.delete(key);
+        announceChatWindows();
+      },
+    });
+    chatWindows.set(key, { target: { serverId: target.serverId, agentId: target.agentId }, window });
+    announceChatWindows();
+    loadSecondaryWindow(window, query, "Could not load the chat window");
+  }
+
+  function openEmailWindow(target: EmailWindowTarget): void {
+    const key = target.serverId;
+    if (focusExistingWindow(emailWindows.get(key))) return;
+    const query = { window: "email", server: target.serverId };
+    const window = createSecondaryWindow({
+      width: 1180,
+      height: 780,
+      minWidth: 900,
+      minHeight: 480,
+      onClosed: () => {
+        if (emailWindows.get(key) === window) emailWindows.delete(key);
+      },
+    });
+    emailWindows.set(key, window);
+    loadSecondaryWindow(window, query, "Could not load the email window");
+  }
+
+  function openDashboardWindow(target: DashboardWindowTarget): void {
+    const key = target.serverId;
+    if (focusExistingWindow(dashboardWindows.get(key))) return;
+    const query = { window: "dashboard", server: target.serverId };
+    const window = createSecondaryWindow({
+      width: 1180,
+      height: 780,
+      minWidth: 900,
+      minHeight: 480,
+      onClosed: () => {
+        if (dashboardWindows.get(key) === window) dashboardWindows.delete(key);
+      },
+    });
+    dashboardWindows.set(key, window);
+    loadSecondaryWindow(window, query, "Could not load the dashboard window");
   }
 
   function openMainWindow(): BrowserWindow {
@@ -448,9 +620,51 @@ export function createMainWindowController({
     return window;
   }
 
-  function loadRenderer(window: BrowserWindow): Promise<void> {
+  async function loadRenderer(window: BrowserWindow, options: { restarted?: boolean } = {}): Promise<void> {
+    if (server) return;
+    if (options.restarted) return loadRendererOnce(window, options);
+    firstLoadPending = true;
+    firstLoadRendererExits = [];
+    try {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await loadRendererOnce(window);
+        } catch (error) {
+          if (attempt >= FIRST_LOAD_ATTEMPTS || window.isDestroyed() || !isFailedLoad(error)) {
+            if (!isFailedLoad(error) || !firstLoadRendererExits.length || !firstLoadRendererExits.every(Boolean))
+              throw error;
+            logger.warn(
+              "The main window did not load, because its renderer was blocked at each start.",
+              toLogValue(error),
+            );
+            throw new BlockedWindowError(sourceText("error.app.windowBlockedBySecuritySoftware"), { cause: error });
+          }
+          logger.warn(
+            `The main window did not load (attempt ${attempt} of ${FIRST_LOAD_ATTEMPTS}). Loading it again.`,
+            toLogValue(error),
+          );
+        }
+      }
+    } finally {
+      firstLoadPending = false;
+    }
+  }
+
+  function loadRendererOnce(window: BrowserWindow, options: { restarted?: boolean } = {}): Promise<void> {
+    stopFirstRendererForTest(window);
     onRendererLoadStarted();
-    return window.loadURL(appRendererUrl(process.env.ELECTRON_RENDERER_URL).toString());
+    const url = appRendererUrl(process.env.ELECTRON_RENDERER_URL);
+    if (options.restarted) url.searchParams.set(RESTARTED_RENDERER_QUERY, "1");
+    return window.loadURL(url.toString()).catch((error: unknown) => {
+      if (!isReplacedLoad(error) || window.isDestroyed() || !window.webContents.isLoading()) throw error;
+      return replacementLoad(window.webContents, error);
+    });
+  }
+
+  function stopFirstRendererForTest(window: BrowserWindow): void {
+    if (!stopsFirstRenderer || firstRendererStopped) return;
+    firstRendererStopped = true;
+    window.webContents.once("did-navigate", () => window.webContents.forcefullyCrashRenderer());
   }
 
   async function ensureMainWindow(): Promise<BrowserWindow> {
@@ -473,10 +687,21 @@ export function createMainWindowController({
 
   return {
     getMainWindow: () => holder.current,
-    getChatWindows: () =>
-      [...chatWindows.values()].map((chat) => chat.window).filter((window) => !window.isDestroyed()),
+    getChatWindows: chatWindowList,
+    getSecondaryWindows: secondaryWindowList,
+    applyInterfaceSize: (zoomFactor: number) => {
+      if (holder.current) {
+        applyMainWindowZoom(holder.current);
+        applyMainWindowMinimumSize(holder.current);
+      }
+      for (const window of secondaryWindowList()) window.webContents.setZoomFactor(zoomFactor);
+    },
+    chatWindowTarget: (window: BrowserWindow) =>
+      [...chatWindows.values()].find((chat) => chat.window === window)?.target ?? null,
     chatWindowTargets,
     openChatWindow,
+    openEmailWindow,
+    openDashboardWindow,
     openMainWindow,
     ensureMainWindow,
     loadRenderer,
@@ -486,42 +711,28 @@ export function createMainWindowController({
   };
 }
 
-/**
- * The keys and the right-click menu of a window that loads the app. Only the main window has the
- * browser, so only it closes a browser tab on the close shortcut. `quitShortcut` is null where the
- * Quit item keeps its default key.
- */
 function attachAppInput(
   window: BrowserWindow,
   getServices: () => MainWindowApplicationServices | null,
   getTranslate: () => AppTranslate,
   { closesBrowserTabs, quitShortcut }: { closesBrowserTabs: boolean; quitShortcut: QuitShortcut | null },
 ): void {
-  let inspectElementModifierPressed = false;
   if (quitShortcut) window.on("blur", () => quitShortcut.handleBlur(window));
   window.webContents.on("before-input-event", (event, input) => {
     if (quitShortcut?.handleInput(window, input)) {
-      // This also stops the Quit item, which has the same key.
       event.preventDefault();
       return;
-    }
-    if (input.key.toLowerCase() === "shift") {
-      inspectElementModifierPressed = input.type === "keyDown";
     }
     if (isToggleDevToolsShortcut(input)) {
       event.preventDefault();
       window.webContents.toggleDevTools();
       return;
     }
-    // A focused frame, such as the remote desktop viewer, gets the select-all key and the size keys
-    // that the View menu also has. The viewer sends them to the remote computer and stops the menu
-    // items with the same keys (#3921). No menu item has Shift+= or "+", so these stay here.
     const frameFocused = Boolean(window.webContents.focusedFrame?.parent);
     const sizeStep = interfaceSizeShortcut(input, process.platform === "darwin");
     const interfaceSize = getServices()?.interfaceSize;
     const sizeKeyInMenu = !input.shift && input.key !== "+";
     if (!(frameFocused && sizeKeyInMenu) && sizeStep && interfaceSize) {
-      // This also stops the View menu item with the same key, which would step the size again.
       event.preventDefault();
       Effect.runFork(interfaceSize.step(sizeStep));
       return;
@@ -535,8 +746,6 @@ function attachAppInput(
             active.select();
             return;
           }
-          // A focused canvas is a remote browser page, which selects its own text when it gets the key.
-          // Only the key down is held here; the real key up still reaches it.
           if (active instanceof HTMLCanvasElement) {
             const key = { key: "a", code: "KeyA", ctrlKey: ${input.control}, metaKey: ${input.meta}, bubbles: true };
             active.dispatchEvent(new KeyboardEvent("keydown", key));
@@ -569,18 +778,12 @@ function attachAppInput(
     setImmediate(() => void Effect.runPromise(services.browser.close(tabId)).catch(() => undefined));
   });
   window.webContents.on("context-menu", (event, params) => {
-    if (inspectElementModifierPressed) {
-      event.preventDefault();
-      window.webContents.inspectElement(params.x, params.y);
-      return;
-    }
-    // A chat message opens its own menu, but leaves selected text and links to this one
-    // (`keepNativeMenu` in `ChatMessageRow`). The native edit menu covers editing, spelling and
-    // link copying; anything else keeps no menu.
     const items = chatContextMenuItems({
       selectionText: params.selectionText,
       isEditable: params.isEditable,
       linkURL: params.linkURL,
+      mediaType: params.mediaType,
+      hasImageContents: params.hasImageContents,
       misspelledWord: params.misspelledWord,
       dictionarySuggestions: params.dictionarySuggestions,
       editFlags: params.editFlags,
@@ -592,10 +795,22 @@ function attachAppInput(
     Menu.buildFromTemplate(
       items.map((item) => {
         if (item.kind === "separator") return { type: "separator" } as const;
+        if (item.kind === "copy-email")
+          return {
+            label: t("menu.copyEmailAddress"),
+            click: () => clipboard.writeText(item.address),
+          };
         if (item.kind === "copy-link")
           return {
             label: t("menu.copyLink"),
             click: () => clipboard.writeText(params.linkURL),
+          };
+        if (item.kind === "copy-image")
+          return {
+            label: t("menu.copyImage"),
+            click: () => {
+              if (!window.isDestroyed()) window.webContents.copyImageAt(params.x, params.y);
+            },
           };
         if (item.kind === "spelling")
           return {
@@ -616,19 +831,21 @@ function attachAppInput(
       }),
     ).popup({ window });
   });
-  window.on("blur", () => {
-    inspectElementModifierPressed = false;
-  });
+}
+
+function x11AboveAppsWindowType(): "splash" | "dock" {
+  return process.env.HYPRLAND_INSTANCE_SIGNATURE ? "splash" : "dock";
 }
 
 export function createDynamicIslandWindow(bounds: Rectangle, _display: Display): BrowserWindow {
+  const x11 = process.platform === "linux";
   const window = new BrowserWindow({
     ...bounds,
     show: false,
     transparent: true,
     frame: false,
     alwaysOnTop: true,
-    focusable: false,
+    focusable: x11,
     hiddenInMissionControl: true,
     resizable: false,
     movable: false,
@@ -638,7 +855,7 @@ export function createDynamicIslandWindow(bounds: Rectangle, _display: Display):
     enableLargerThanScreen: true,
     hasShadow: false,
     skipTaskbar: true,
-    type: "panel",
+    type: process.platform === "darwin" ? "panel" : x11 ? x11AboveAppsWindowType() : "toolbar",
     backgroundColor: "#00000000",
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
@@ -649,13 +866,9 @@ export function createDynamicIslandWindow(bounds: Rectangle, _display: Display):
       webSecurity: true,
     },
   });
-  // The island is the topmost window on every Space. Without this, macOS can give it activation
-  // when the user switches to an application that has no window there.
   preventPanelActivation(window);
-  // While its text field is focused, the island is the main window, and AltTab would list it.
   hidePanelFromWindowSwitchers(window);
-  // Chromium shares zoom per origin. The main window zoom would shrink this fixed-size window's
-  // viewport and move the shared avatar out of the expanded panel.
+  keepOverlayOnAllHyprlandWorkspaces(window, process.env);
   window.webContents.setZoomMode("isolated");
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, targetUrl) => {
@@ -664,15 +877,16 @@ export function createDynamicIslandWindow(bounds: Rectangle, _display: Display):
   return window;
 }
 
-/** The agent dock at the right edge of the screen: a transparent panel above the other apps. */
-export function createAgentDockWindow(bounds: Rectangle): BrowserWindow {
+function createAgentPanel(bounds: Rectangle, selection: boolean): BrowserWindow {
+  const x11 = process.platform === "linux";
   const window = new BrowserWindow({
     ...bounds,
     show: false,
     transparent: true,
     frame: false,
     alwaysOnTop: true,
-    focusable: false,
+    focusable: selection || x11,
+    enableLargerThanScreen: selection,
     hiddenInMissionControl: true,
     resizable: false,
     movable: false,
@@ -681,7 +895,7 @@ export function createAgentDockWindow(bounds: Rectangle): BrowserWindow {
     fullscreenable: false,
     hasShadow: false,
     skipTaskbar: true,
-    type: "panel",
+    type: process.platform === "darwin" ? "panel" : x11 ? x11AboveAppsWindowType() : "toolbar",
     backgroundColor: "#00000000",
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
@@ -692,30 +906,33 @@ export function createAgentDockWindow(bounds: Rectangle): BrowserWindow {
       webSecurity: true,
     },
   });
-  // The chat composer makes the panel key. It must not activate the app and bring the main window up.
   preventPanelActivation(window);
-  // While its chat composer is focused, the dock is the main window, and AltTab would list it.
   hidePanelFromWindowSwitchers(window);
-  // Chromium shares zoom per origin. The main window zoom would change the size of the dock.
+  keepPanelThroughAppHide(window);
+  keepOverlayOnAllHyprlandWorkspaces(window, process.env);
   window.webContents.setZoomMode("isolated");
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, targetUrl) => {
-    if (!isTrustedRendererUrl(targetUrl)) event.preventDefault();
+    if (selection || !isTrustedRendererUrl(targetUrl)) event.preventDefault();
   });
   return window;
 }
 
-/**
- * The overlay that carries the Computer Use rim over the window an agent works in.
- *
- * It covers the whole desktop and then stays still: the rim moves inside it, so a window the user
- * drags is followed by a repaint rather than by a window move on every frame.
- *
- * It is a panel that is never focusable and never in Mission Control, so it does not enter the
- * user's window order. It floats over the desktop, because macOS gives no way to hold one
- * application's window between two of another's, and a rim the user cannot see says nothing about
- * where the agent works. It is created hidden and click-through.
- */
+export function createAgentDockWindow(bounds: Rectangle): BrowserWindow {
+  return createAgentPanel(bounds, false);
+}
+
+export function createScreenAskWindow(bounds: Rectangle): BrowserWindow {
+  const window = createAgentPanel(bounds, true);
+  window.setAlwaysOnTop(true, process.platform === "darwin" ? "screen-saver" : "normal");
+  window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  keepPanelStationary(window);
+  showPanelWithoutAnimation(window);
+  window.setBounds(bounds, false);
+  window.webContents.setZoomFactor(1);
+  return window;
+}
+
 export function createComputerUseHighlightWindow(bounds: Rectangle): BrowserWindow {
   const window = new BrowserWindow({
     ...bounds,
@@ -744,21 +961,9 @@ export function createComputerUseHighlightWindow(bounds: Rectangle): BrowserWind
       webSecurity: true,
     },
   });
-  // A floating level, which is the only thing that holds this window in front on macOS: both
-  // `moveAbove` and `moveTop` return without an error and leave a transparent panel where it was.
-  // The level stays below the menu bar, and the rim is a thin edge around one window, so being in
-  // front costs the user almost none of what is behind it.
-  window.setAlwaysOnTop(true, "floating");
-  // The agent works wherever the user left the window, which can be another Space or another
-  // application's full screen. One overlay on every Space is what lets the rim follow it there
-  // without a second window and without pulling the user out of the Space they are on. The
-  // overlays are built again after each idle period, and without `skipTransformProcessType` each
-  // build would hide the Dock icon and every OpenBot window for a moment.
+  window.setAlwaysOnTop(true, process.platform === "darwin" ? "floating" : "normal");
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-  // Nothing on this surface may be pressed, and it covers another application's whole window, so
-  // every event is handed straight on to the window below it.
-  window.setIgnoreMouseEvents(true, { forward: true });
-  // The rim uses window bounds in DIP as CSS pixels, so it must not follow the main window zoom.
+  window.setIgnoreMouseEvents(true);
   window.webContents.setZoomMode("isolated");
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, targetUrl) => {
@@ -767,44 +972,122 @@ export function createComputerUseHighlightWindow(bounds: Rectangle): BrowserWind
   return window;
 }
 
-/**
- * The small window that stands beside the System Settings pane a permission is granted in.
- *
- * System Settings opens in front of everything and covers OpenBot, so the panel that asked for the
- * grant is no longer on screen at the moment the user has to act. This window carries the steps
- * there: it floats, it is small enough to leave the pane readable, and it reports the grant landing
- * so the user knows they are done without going back to look.
- *
- * It holds no secret and asks for nothing. Every hardening the other surfaces carry is kept:
- * sandboxed, context-isolated, no window may be opened from it, and no navigation away from the
- * renderer's own origin.
- */
-export function createComputerUsePermissionHelpWindow(
-  translate: AppTranslate,
-  getLayoutDirection: () => LayoutDirection,
-): BrowserWindow {
-  const workArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const width = 340;
-  // The card the user drags out of it, the two steps, and nothing else: a window taller than its
-  // own contents would put empty space over the pane it stands beside.
-  const height = 322;
+const HELP_WIDTH = 356;
+const HELP_HEIGHT = 164;
+const SETTINGS_LIST_LEFT = 243;
+const SETTINGS_LIST_RIGHT = 20;
+const SETTINGS_LIST_TOP = { "screen-recording": 112, accessibility: 88 };
+
+function permissionPanelBounds(settings: Rectangle | null): Rectangle {
+  const work = settings
+    ? screen.getDisplayMatching(settings).workArea
+    : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const right = work.x + work.width - HELP_WIDTH - 12;
+  const bottom = work.y + work.height - HELP_HEIGHT - 12;
+  if (!settings) return { x: right, y: bottom, width: HELP_WIDTH, height: HELP_HEIGHT };
+  const center = settings.x + (settings.width + SETTINGS_LIST_LEFT - SETTINGS_LIST_RIGHT) / 2;
+  return {
+    x: Math.max(work.x, Math.min(right, Math.round(center - HELP_WIDTH / 2))),
+    y: Math.min(bottom, Math.round(settings.y + settings.height - 44)),
+    width: HELP_WIDTH,
+    height: HELP_HEIGHT,
+  };
+}
+
+export function startPermissionGuide(panel: BrowserWindow, permission: MacPermissionId): PermissionGuide {
+  let overlay: BrowserWindow | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const startupDeadline = Date.now() + 2500;
+  let loaded = false;
+  let pane: SettingsWindow | undefined;
+  let last: Rectangle | undefined;
+  function close() {
+    clearTimeout(timer);
+    if (overlay && !overlay.isDestroyed()) overlay.destroy();
+    overlay = undefined;
+  }
+  function update(settings: SettingsWindow) {
+    const position = permissionPanelBounds(settings);
+    const top = Math.round(settings.y + SETTINGS_LIST_TOP[permission]);
+    const bounds = {
+      x: Math.round(settings.x + SETTINGS_LIST_LEFT),
+      y: top,
+      width: Math.round(settings.width - SETTINGS_LIST_LEFT - SETTINGS_LIST_RIGHT),
+      height: position.y - top + 32,
+    };
+    if (
+      last &&
+      last.x === bounds.x &&
+      last.y === bounds.y &&
+      last.height === bounds.height &&
+      last.width === bounds.width
+    )
+      return true;
+    panel.setBounds(position, false);
+    const listCenter = bounds.x + bounds.width / 2;
+    const panelCenter = position.x + HELP_WIDTH / 2;
+    if (bounds.height < 210 || Math.abs(listCenter - panelCenter) > 1) {
+      last = undefined;
+      return false;
+    }
+    last = bounds;
+    if (overlay) {
+      overlay.setBounds(bounds, false);
+      return true;
+    }
+    const guide = createComputerUseHighlightWindow(bounds);
+    overlay = guide;
+    guide.setVisibleOnAllWorkspaces(false);
+    const url = helperRendererUrl(process.env.ELECTRON_RENDERER_URL);
+    url.searchParams.set("surface", "computer-use-permission-guide");
+    void guide
+      .loadURL(url.toString())
+      .then(() => {
+        if (guide.isDestroyed()) return;
+        loaded = true;
+      })
+      .catch(close);
+    return true;
+  }
+  function refresh() {
+    try {
+      if (panel.isDestroyed()) return close();
+      const settings = frontSystemSettingsWindow();
+      if (!settings && !overlay && Date.now() > startupDeadline) return close();
+      timer = setTimeout(refresh, loaded && !settings ? 750 : 180);
+      timer.unref();
+      if (settings && pane && settings.windowId !== pane.windowId) return close();
+      if (settings && loaded) pane ??= settings;
+      if (!settings || (pane?.titleHash != null && settings.titleHash !== pane.titleHash) || !update(settings)) {
+        if (overlay?.isVisible()) overlay.hide();
+        return;
+      }
+      if (loaded && overlay && !overlay.isVisible()) overlay.showInactive();
+    } catch (error) {
+      close();
+      logger.warn("Could not place the permission guide.", { error: toLogValue(error) });
+    }
+  }
+  refresh();
+  return { close };
+}
+
+export function createComputerUsePermissionHelpWindow(translate: AppTranslate): BrowserWindow {
   const window = new BrowserWindow({
-    width,
-    height,
-    x: workArea.x + workArea.width - width - 16,
-    y: workArea.y + 52,
+    ...permissionPanelBounds(frontSystemSettingsWindow()),
     show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    acceptFirstMouse: true,
     resizable: false,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    backgroundColor: windowBackgroundColor(MAIN_WINDOW_DARK_BACKGROUND),
+    backgroundColor: "#00000000",
     title: translate("window.computerUsePermissionTitle"),
-    ...(process.platform === "darwin"
-      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: WINDOW_BUTTON_INSET }
-      : {}),
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
       contextIsolation: true,
@@ -814,12 +1097,7 @@ export function createComputerUsePermissionHelpWindow(
       webSecurity: true,
     },
   });
-  // Over System Settings, which opens in front of everything: a window the pane covers would carry
-  // the steps to nobody.
   window.setAlwaysOnTop(true, "floating");
-  followAppearance(window, MAIN_WINDOW_DARK_BACKGROUND);
-  followWindowButtonSide(window, getLayoutDirection);
-  // The fixed height fits the contents only at 100%; the main window zoom would clip the steps.
   window.webContents.setZoomMode("isolated");
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, targetUrl) => {
@@ -828,7 +1106,6 @@ export function createComputerUsePermissionHelpWindow(
   return window;
 }
 
-/** The entry that loads `App`: the main window, and a chat window with its query. */
 function appRendererUrl(developmentUrl: string | undefined): URL {
   return developmentUrl ? new URL(developmentUrl) : new URL("openbot-app://app/index.html");
 }
@@ -837,25 +1114,69 @@ function chatWindowKey(target: ChatWindowTarget): string {
   return JSON.stringify([target.serverId, target.agentId]);
 }
 
-/** The entry for the helper windows. It does not load `App`, so each window uses less memory. */
+const FAILED_LOAD_ERROR = -2;
+const REPLACED_LOAD_ERROR = -3;
+
+function isReplacedLoad(error: unknown): error is Error {
+  return error instanceof Error && "errno" in error && error.errno === REPLACED_LOAD_ERROR;
+}
+
+function isBlockedSandboxedRenderer(details: RenderProcessGoneDetails): boolean {
+  return (
+    process.platform === "win32" &&
+    details.reason === "crashed" &&
+    details.exitCode === SANDBOXED_RENDERER_BLOCKED_EXIT_CODE
+  );
+}
+
+function isFailedLoad(error: unknown): boolean {
+  return error instanceof Error && "errno" in error && error.errno === FAILED_LOAD_ERROR;
+}
+
+function replacementLoad(contents: WebContents, replaced: Error): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const settle = (error: Error | null) => {
+      contents.off("did-finish-load", onFinish);
+      contents.off("did-fail-load", onFail);
+      contents.off("did-stop-loading", onStop);
+      contents.off("destroyed", onStop);
+      if (error) reject(error);
+      else resolve();
+    };
+    const onFinish = () => settle(null);
+    const onFail = (_event: ElectronEvent, code: number, description: string, url: string, isMainFrame: boolean) => {
+      if (!isMainFrame || code === REPLACED_LOAD_ERROR) return;
+      settle(
+        Object.assign(new Error(`${description} (${code}) loading '${url}'`), { errno: code, code: description, url }),
+      );
+    };
+    const onStop = () => settle(replaced);
+    contents.on("did-finish-load", onFinish);
+    contents.on("did-fail-load", onFail);
+    contents.on("did-stop-loading", onStop);
+    contents.on("destroyed", onStop);
+  });
+}
+
 function helperRendererUrl(developmentUrl: string | undefined): URL {
   return developmentUrl ? new URL("helper.html", `${developmentUrl}/`) : new URL("openbot-app://app/helper.html");
 }
 
-export function loadComputerUsePermissionHelpRenderer(
+export async function loadComputerUsePermissionHelpRenderer(
   window: BrowserWindow,
   permission: MacPermissionId,
-  sunshine = false,
+  application?: "sunshine" | "screen-ask",
 ): Promise<void> {
   const developmentUrl = process.env.ELECTRON_RENDERER_URL;
   const url = helperRendererUrl(developmentUrl);
   url.searchParams.set("surface", "computer-use-permission-help");
   url.searchParams.set("permission", permission);
-  if (sunshine) url.searchParams.set("application", "sunshine");
-  return window.loadURL(url.toString());
+  if (application) url.searchParams.set("application", application);
+  await window.loadURL(url.toString());
+  const settings = frontSystemSettingsWindow();
+  if (settings && !window.isDestroyed()) window.setBounds(permissionPanelBounds(settings), false);
 }
 
-/** The dock over the page of the browser full view. It is a view in the main window, not a window. */
 export function loadBrowserDockRenderer(contents: WebContents): Promise<void> {
   const url = helperRendererUrl(process.env.ELECTRON_RENDERER_URL);
   url.searchParams.set("surface", "browser-dock");
@@ -869,36 +1190,14 @@ export function loadComputerUseHighlightRenderer(window: BrowserWindow): Promise
   return window.loadURL(url.toString());
 }
 
-/**
- * Every display the Computer Use overlay is built over, one overlay for each.
- *
- * Not one window over all of them: macOS gives every display its own Space, so a window the size of
- * the desktop is drawn on one display and clipped away on all the others. An agent working on the
- * second display would then be marked by a rim nobody can see.
- */
 export function computerUseDisplays(): HighlightDisplay[] {
   return screen.getAllDisplays().map((display) => ({ id: display.id, bounds: display.bounds }));
 }
 
-/**
- * One rectangle the driver reports, in the units the displays above are measured in.
- *
- * On Windows the driver is Per-Monitor V2 DPI aware and reports physical pixels, while Electron
- * places every window in DIP. At 125% scaling a maximized window would otherwise be drawn a
- * quarter larger than the display, with its right and bottom edges past the overlay. macOS reports
- * points, which are what Electron uses there. Electron has `screenToDipRect` on Windows only.
- */
 export function computerUseDesktopRect(rect: Rectangle): Rectangle {
   return process.platform === "win32" ? screen.screenToDipRect(null, rect) : rect;
 }
 
-/**
- * The driver ids of OpenBot's windows that cover the rim, such as the conversation.
- *
- * The overlays - the rim's own and the dynamic island - can never take focus, and every window the
- * user reads can. The id in a media source id is the one the driver lists a window by: the
- * `CGWindowID` on macOS and the `HWND` on Windows.
- */
 export function computerUseCoveringWindowIds(): Set<number> {
   const ids = new Set<number>();
   for (const window of BrowserWindow.getAllWindows()) {
@@ -909,45 +1208,71 @@ export function computerUseCoveringWindowIds(): Set<number> {
   return ids;
 }
 
-/** One point the driver was asked for, in the same units as `computerUseDesktopRect`. */
-export function computerUseDesktopPoint(point: Point): Point {
-  return process.platform === "win32" ? screen.screenToDipPoint(point) : point;
+export function computerUseDesktopPoint<P extends Point>(point: P): P {
+  return process.platform === "win32" ? { ...point, ...screen.screenToDipPoint(point) } : point;
 }
 
-/** Where the overlay draws the rim. Sent on every placement, and read by that surface only. */
 export function sendComputerUseHighlightPlacement(
   window: BrowserWindow,
-  placement: ComputerUseHighlightPlacement,
+  placements: readonly ComputerUseHighlightPlacement[],
 ): void {
-  sendToRenderer(window, IPC_ENDPOINTS.computerUse.highlightPlacement, placement);
+  sendToRenderer(window, IPC_ENDPOINTS.computerUse.highlightPlacement, placements);
 }
 
-/** Set by `hideWindowsForQuit` or `keepWindowsHidden` and never cleared. */
 let windowsKeptHidden = false;
+let backgroundWindows = false;
+const pendingFullScreenHides = new WeakMap<BrowserWindow, () => void>();
 
-/**
- * A server (`OPENBOT_SERVER=1` or a hosted server) shows no window. Its windows are on a virtual
- * display that has no viewer and no GPU, so a shown window drew each frame in software for nobody
- * (#4482). A hidden window draws nothing, and its renderer runs as in the background on a desktop.
- * A local server on this computer also shows no window: its main window never loads.
- */
+function cancelFullScreenHide(window: BrowserWindow): void {
+  const hide = pendingFullScreenHides.get(window);
+  if (!hide) return;
+  pendingFullScreenHides.delete(window);
+  window.off("leave-full-screen", hide);
+}
+
+export function openWindowsInBackground(): void {
+  backgroundWindows = true;
+}
+
+export function windowsOpenInBackground(): boolean {
+  return backgroundWindows;
+}
+
+export function startWindowsShow(
+  remoteRole: Parameters<typeof shouldShowDevelopmentWindow>[0]["remoteRole"],
+  testClientEnabled: boolean,
+): boolean {
+  return !windowsKeptHidden && shouldShowDevelopmentWindow({ remoteRole, testClientEnabled });
+}
+
 export function keepWindowsHidden(): void {
   windowsKeptHidden = true;
 }
 
-/**
- * The renderer keeps reading while the services stop, and a read that the closing services fail
- * must not show its error to the user (#3166). The Dock, the tray, a deep link or a notification
- * then does not show the window again.
- */
 export function hideWindowsForQuit(): void {
   windowsKeptHidden = true;
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.hide();
 }
 
 export function showMainWindow(window: BrowserWindow): void {
+  cancelFullScreenHide(window);
   if (windowsKeptHidden) return;
-  presentMainWindow(window, process.platform, () => app.show());
+  const waylandWindows = process.platform === "linux" && !usesX11Windows();
+  if (!isMacDockHidden()) {
+    presentMainWindow(window, process.platform, () => app.show(), waylandWindows);
+    return;
+  }
+  void showMacDock().then(() => {
+    if (windowsKeptHidden || window.isDestroyed()) return;
+    presentMainWindow(window, process.platform, () => app.show(), waylandWindows);
+    app.focus({ steal: true });
+  });
+}
+
+export function loadScreenAskRenderer(window: BrowserWindow): Promise<void> {
+  const url = helperRendererUrl(process.env.ELECTRON_RENDERER_URL);
+  url.searchParams.set("surface", "screen-ask");
+  return window.loadURL(url.toString());
 }
 
 export function loadAgentDockRenderer(window: BrowserWindow): Promise<void> {
@@ -957,13 +1282,14 @@ export function loadAgentDockRenderer(window: BrowserWindow): Promise<void> {
 }
 
 export function loadDynamicIslandRenderer(window: BrowserWindow, display: Display, variant: AppVariant): Promise<void> {
-  const displayMode = display.internal ? "notch" : "island";
+  const displayMode = process.platform === "darwin" && display.internal ? "notch" : "island";
   const developmentUrl = process.env.ELECTRON_RENDERER_URL;
   const url = helperRendererUrl(developmentUrl);
   url.searchParams.set("surface", "dynamic-island");
   url.searchParams.set("display", displayMode);
+  if (display.internal) url.searchParams.set("built-in", "true");
   url.searchParams.set("variant", variant);
-  const notch = dynamicIslandNotchSizeForDisplay(display);
+  const notch = dynamicIslandNotchSizeForDisplay(display, process.platform);
   if (notch) {
     url.searchParams.set("notch-width", String(notch.width));
     url.searchParams.set("notch-height", String(notch.height));
@@ -971,10 +1297,13 @@ export function loadDynamicIslandRenderer(window: BrowserWindow, display: Displa
   return window.loadURL(url.toString());
 }
 
-/**
- * A browser tab has its own session and keeps the page zoom that the default zoom roles gave it.
- * Any other focused contents is the app, so the step changes the saved interface size.
- */
+function closeFocusedDevTools(): void {
+  webContents
+    .getAllWebContents()
+    .find((contents) => !contents.isDestroyed() && contents.isDevToolsFocused())
+    ?.closeDevTools();
+}
+
 function zoomFocusedContents(interfaceSize: InterfaceSizeService, step: InterfaceSizeStep): void {
   const focused = webContents.getFocusedWebContents();
   if (!focused || focused.session === session.defaultSession) {
@@ -984,29 +1313,18 @@ function zoomFocusedContents(interfaceSize: InterfaceSizeService, step: Interfac
   focused.setZoomLevel(step === "default" ? 0 : focused.getZoomLevel() + (step === "larger" ? 0.5 : -0.5));
 }
 
-/**
- * Windows and Linux draw the application menu as a bar under the title bar. The menu stays set, so
- * its shortcuts work, but the bar is never shown. With `autoHideMenuBar`, a single Alt release
- * showed the bar above the page and gave it focus, so the composer moved and lost its caret. A
- * keyboard layout switch with Alt+Shift did the same. Electron attaches the menu in the window
- * constructor, so the bar exists here, and a later `Menu.setApplicationMenu` does not show it again.
- */
 function hideMenuBar(window: BrowserWindow): void {
   if (process.platform !== "darwin") window.setMenuBarVisibility(false);
+}
+
+function fullScreenMenuItems(): MenuItemConstructorOptions[] {
+  return process.platform === "darwin" ? [{ type: "separator" }, { role: "togglefullscreen" }] : [];
 }
 
 export type MenuQuitSource = "menu" | "shortcut";
 
 let quitConfirmationOpen = false;
 
-/**
- * `Cmd + Q` is next to `Cmd + W` and `Cmd + A`, and one press stopped OpenBot with its agents and
- * routines (#4149). In a focused OpenBot page the keys never get here: `createQuitShortcut` quits
- * when they are held or pressed twice. The item gets the keys only with no OpenBot page focused, such
- * as with the window closed or a sign-in window focused. No page can show the hint there, so OpenBot
- * asks when the user's quit guard applies. A click on the item, the Dock, a system logout and an
- * update still quit at once.
- */
 function macQuitItem(
   translate: AppTranslate,
   guarded: () => boolean,
@@ -1017,11 +1335,7 @@ function macQuitItem(
     accelerator: "Command+Q",
     click: (_item, _window, event) => {
       if (!event.triggeredByAccelerator) return quit("menu");
-      // The keys quit at once when the user turned the guard off, or when no agent works and the user
-      // guards only the quits that stop agents.
       if (!guarded()) return quit("shortcut");
-      // A second press while the question is open does not open another one, and a quit that has
-      // started hid every window and needs no question.
       if (quitConfirmationOpen || windowsKeptHidden) return;
       quitConfirmationOpen = true;
       void dialog
@@ -1043,20 +1357,6 @@ function macQuitItem(
   };
 }
 
-/**
- * The native application menu.
- *
- * Electron gives no way to relabel a built-in role, so the roles below stay in the system language
- * macOS and Windows draw them in, and only the custom items follow the app language. The caller
- * builds the menu again on a language change, because a `MenuItem` label cannot be changed in place.
- *
- * The custom `appMenu` replaces the default one, so the standard Preferences item with `Cmd + ,`
- * must be declared here: without it macOS has no Settings shortcut. The View menu is the default
- * `viewMenu`, but its zoom items change the saved interface size, so Settings and the next start
- * keep the size the user chose. A website in the browser keeps the zoom of the default roles.
- *
- * On macOS the Quit item is custom too, so `quit` learns how it was chosen. See `macQuitItem`.
- */
 export function configureApplicationMenu(
   service: AgentService,
   updater: UpdateService,
@@ -1066,6 +1366,7 @@ export function configureApplicationMenu(
   workingAgents: () => AgentSummary[],
   quitGuard: () => QuitGuard,
   quit: (source: MenuQuitSource) => void,
+  askScreen: (() => void) | null,
 ): void {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
@@ -1083,8 +1384,6 @@ export function configureApplicationMenu(
           {
             label: translate("menu.checkForUpdates"),
             click: (_item, focusedWindow) => {
-              // On macOS a closed main window only hides and the menu stays, so show it again: the
-              // check and its result are visible only in Settings.
               const focused = focusedWindow ?? BrowserWindow.getFocusedWindow();
               const target = focused instanceof BrowserWindow ? focused : getMainWindow();
               if (target && !target.isDestroyed()) {
@@ -1123,12 +1422,20 @@ export function configureApplicationMenu(
       },
       { role: "editMenu" },
       {
-        // The role keeps the system "View" title. The submenu replaces its default items.
         role: "viewMenu",
         submenu: [
+          ...(askScreen
+            ? [{ label: translate("agent.screenAsk.title"), click: askScreen }, { type: "separator" as const }]
+            : []),
           { role: "reload" },
           { role: "forceReload" },
           { role: "toggleDevTools" },
+          {
+            label: translate("menu.closeDeveloperTools"),
+            accelerator: "F12",
+            visible: false,
+            click: closeFocusedDevTools,
+          },
           { type: "separator" },
           {
             label: translate("menu.actualSize"),
@@ -1145,13 +1452,9 @@ export function configureApplicationMenu(
             accelerator: "CommandOrControl+-",
             click: () => zoomFocusedContents(interfaceSize, "smaller"),
           },
-          { type: "separator" },
-          { role: "togglefullscreen" },
+          ...fullScreenMenuItems(),
         ],
       },
-      // Windows and Linux: the default Close item takes Ctrl+W. With "Keep OpenBot running in the
-      // background" off, closing the main window quits OpenBot, so a Ctrl+W that no browser tab took
-      // ended the app with no question (#2675). The item keeps the key the system closes with.
       process.platform === "darwin"
         ? { role: "windowMenu" }
         : { role: "windowMenu", submenu: [{ role: "minimize" }, { role: "close", accelerator: "Alt+F4" }] },

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { type BigIntStats, constants, realpath as realpathByPathParts } from "node:fs";
 import {
   copyFile,
   type FileHandle,
@@ -28,27 +28,18 @@ import { Effect, Result } from "effect";
 import { isHeldTargetError } from "./atomic-json-file";
 import { type AttachmentOperationError, attachmentCall, attachmentFailure, attachmentSync } from "./attachment-effects";
 import { sha256File } from "./file-hash";
+import { ImageSizeMemory } from "./image-header-size";
 import { isWithin } from "./workspace-paths";
 
 const MAX_ATTACHMENTS = INPUT_LIMITS.attachments;
 const MAX_FILE_BYTES = ATTACHMENT_LIMITS.fileBytes;
 const MAX_TOTAL_BYTES = ATTACHMENT_LIMITS.totalBytes;
 const TRANSFER_MANIFEST_FILE = ".openbot-transfer.json";
-/**
- * The waits before each new rename of a transfer folder when Windows answers `EPERM`, `EACCES` or
- * `EBUSY`. Antivirus and the search indexer open the files just copied into the folder for a moment,
- * and Windows does not rename a folder that has an open file. One try failed a send (#5458). About
- * 3 s in all, because the user waits for the send.
- */
-const HELD_TRANSFER_WAITS_MS: readonly number[] = [10, 50, 100, 250, 500, 1000, 1000];
+const HELD_FILE_WAITS_MS: readonly number[] = [10, 50, 100, 250, 500, 1000, 1000];
 
 export interface StoredAttachment extends AttachmentSummary {
   path: string;
   sha256: string;
-  /**
-   * ISO time the user deleted the file from Storage. The record stays, so the message that sent it
-   * keeps its card and says the file is not found. Absent on every record from before the field.
-   */
   deletedAt?: string;
 }
 
@@ -59,18 +50,11 @@ export interface StoredGeneratedAttachment extends StoredAttachment {
 
 export interface StoredDraft extends StoredAttachment {
   ownerEditId?: string | undefined;
-  /** Released edit drafts can still belong to a durable composer backup. */
   preserveOnRestart?: boolean | undefined;
   createdAt: string;
 }
 
 interface TransferManifest {
-  /**
-   * 2, because the rename changed the field names inside: `recipientBotIds` became `recipientAgentIds` and
-   * `ownerBotId` became `ownerAgentId`. Nothing in the app reads this sidecar back -- it is written for the
-   * user and the model looking at the transfer directory -- but a released version 1 on disk spells those
-   * fields the old way, and leaving both shapes under one number would make the version say nothing.
-   */
   version: 2;
   kind: "message-transfer" | "generated-attachment";
   transferId?: string;
@@ -108,10 +92,10 @@ export interface AttachmentFilesOptions {
   sharedRoot: string;
 }
 
-/** Owns managed attachment files, verification, sidecars, and cleanup. Never imports MailboxStore or writes mailbox state. */
 export class AttachmentFiles {
   readonly #draftsRoot: string;
   readonly #transfersRoot: string;
+  readonly imageSizes = new ImageSizeMemory();
 
   constructor(options: AttachmentFilesOptions) {
     this.#draftsRoot = join(options.userDataPath, "attachment-drafts");
@@ -152,11 +136,6 @@ export class AttachmentFiles {
   generatedRootForPath(path: string): string | null {
     return generatedRootForPath(this.#transfersRoot, path);
   }
-
-  /**
-   * The real path of a managed transfer file, or null when the file is gone or resolves outside
-   * the Transfers folder. A delete from Storage removes only a path this returns.
-   */
 
   managedTransferFile(path: string): Effect.Effect<string | null, AttachmentOperationError> {
     return Effect.gen({ self: this }, function* () {
@@ -210,7 +189,6 @@ export class AttachmentFiles {
     this: AttachmentFiles,
     paths: string[],
     data: AttachmentDataInput[],
-    /** A voice recording is a WebM file. It keeps its audio type, so the message can replay it. */
     options: { voiceRecording?: boolean } = {},
   ): Effect.fn.Return<StoredDraft[], AttachmentOperationError> {
     if (paths.some((path) => !path || path.length > INPUT_LIMITS.path)) {
@@ -240,13 +218,17 @@ export class AttachmentFiles {
           yield* attachmentCall(() => mkdir(targetDirectory, { recursive: true, mode: 0o700 })).pipe(
             Effect.uninterruptible,
           );
-          yield* attachmentCall(() => copyFile(source.path, targetPath)).pipe(Effect.uninterruptible);
+          yield* retryHeldFile(() => copyFile(source.path, targetPath));
           const copied = yield* attachmentCall(() => stat(targetPath));
-          if (copied.size > MAX_FILE_BYTES) {
+          if (copied.size === 0 || copied.size > MAX_FILE_BYTES) {
             yield* attachmentCall(() => rm(targetDirectory, { recursive: true, force: true })).pipe(
               Effect.uninterruptible,
             );
-            throw new Error(`${name} exceeds the 100 MB limit.`);
+            throw new Error(
+              copied.size === 0
+                ? sourceText("error.attachment.emptyFile", { name })
+                : sourceText("error.attachment.namedFileTooLarge", { name }),
+            );
           }
           total += copied.size;
           if (total > MAX_TOTAL_BYTES) {
@@ -261,26 +243,31 @@ export class AttachmentFiles {
               name,
               copied.size,
               targetPath,
-              yield* sha256File(targetPath).pipe(Effect.mapError((error) => attachmentFailure(error.cause))),
+              yield* sha256File(targetPath, copied.size).pipe(
+                Effect.mapError((error) => attachmentFailure(error.cause)),
+              ),
+              yield* heifSafeFileMimeType(name, targetPath),
             ),
             createdAt: new Date().toISOString(),
           });
         }
         for (const item of data) {
           const bytes = normalizeBytes(item.bytes);
+          const name = sanitizeName(item.name || "pasted-image.png");
+          if (bytes.byteLength === 0) throw new Error(sourceText("error.attachment.emptyFile", { name }));
           if (bytes.byteLength > MAX_FILE_BYTES) {
-            throw new Error(`${item.name} exceeds the 100 MB limit.`);
+            throw new Error(sourceText("error.attachment.namedFileTooLarge", { name: item.name }));
           }
           total += bytes.byteLength;
           if (total > MAX_TOTAL_BYTES) throw new Error(sourceText("error.attachment.totalTooLarge"));
           const id = randomUUID();
           const targetDirectory = join(this.#draftsRoot, id);
           preparedRoots.push(targetDirectory);
-          const name = sanitizeName(item.name || "pasted-image.png");
-          // A name with no known type is an opaque file, as it is after the message is sent: a sent
-          // attachment takes its type from the name. A sender's image type would also make it an image
-          // block, and a provider refuses types such as HEIC or TIFF.
-          const mimeType = options.voiceRecording || isSupportedAttachmentName(name) ? item.mimeType : undefined;
+          const mimeType = heifSafeMimeType(
+            name,
+            bytes,
+            options.voiceRecording || isSupportedAttachmentName(name) ? item.mimeType : undefined,
+          );
           const targetPath = join(targetDirectory, name);
           yield* attachmentCall(() => mkdir(targetDirectory, { recursive: true, mode: 0o700 })).pipe(
             Effect.uninterruptible,
@@ -356,7 +343,7 @@ export class AttachmentFiles {
           const id = randomUUID();
           const targetPath = join(temporaryRoot, name);
           const copied = yield* attachmentCall(() => stat(targetPath));
-          if (copied.size > MAX_FILE_BYTES) throw new Error(`${name} exceeds the 100 MB limit.`);
+          if (copied.size > MAX_FILE_BYTES) throw new Error(sourceText("error.attachment.namedFileTooLarge", { name }));
           total += copied.size;
           if (total > MAX_TOTAL_BYTES) throw new Error(sourceText("error.attachment.totalTooLarge"));
           attachments.push(
@@ -365,7 +352,10 @@ export class AttachmentFiles {
               name,
               copied.size,
               join(finalRoot, name),
-              yield* sha256File(targetPath).pipe(Effect.mapError((error) => attachmentFailure(error.cause))),
+              yield* sha256File(targetPath, copied.size).pipe(
+                Effect.mapError((error) => attachmentFailure(error.cause)),
+              ),
+              yield* heifSafeFileMimeType(name, targetPath),
             ),
           );
         }
@@ -379,15 +369,8 @@ export class AttachmentFiles {
           createdAt,
           attachments: attachments.map(manifestAttachment),
         });
-        for (let attempt = 0; ; attempt += 1) {
-          const renamed = yield* Effect.result(
-            attachmentCall(() => rename(temporaryRoot, finalRoot)).pipe(Effect.uninterruptible),
-          );
-          if (Result.isSuccess(renamed)) break;
-          const wait = HELD_TRANSFER_WAITS_MS[attempt];
-          if (wait === undefined || !isHeldTargetError(renamed.failure.cause)) return yield* renamed.failure;
-          yield* Effect.sleep(wait);
-        }
+        yield* retryHeldFile(() => rename(temporaryRoot, finalRoot));
+        yield* this.imageSizes.measure(attachments);
         completed = true;
         return attachments;
       } catch (error) {
@@ -438,7 +421,7 @@ export class AttachmentFiles {
       const id = randomUUID();
       const name = uniqueName(sanitizeName(source.path), usedNames);
       const generatedRoot = join(this.#transfersRoot, "generated", id);
-      return { id, name, source, generatedRoot, targetPath: join(generatedRoot, name) };
+      return { id, name, source, generatedRoot, targetPath: join(generatedRoot, fileNameOutsideAsarArchives(name)) };
     });
 
     let completed = false;
@@ -461,7 +444,9 @@ export class AttachmentFiles {
               entry.name,
               copied.size,
               entry.targetPath,
-              yield* sha256File(entry.targetPath).pipe(Effect.mapError((error) => attachmentFailure(error.cause))),
+              yield* sha256File(entry.targetPath, copied.size).pipe(
+                Effect.mapError((error) => attachmentFailure(error.cause)),
+              ),
             ),
             ...(input.ownerAgentId ? { ownerAgentId: input.ownerAgentId } : {}),
             ...(input.ownerThreadId !== undefined ? { ownerThreadId: input.ownerThreadId } : {}),
@@ -469,6 +454,7 @@ export class AttachmentFiles {
           yield* writeGeneratedManifestEffect(attachment);
           attachments.push(attachment);
         }
+        yield* this.imageSizes.measure(attachments);
         completed = true;
         return attachments;
       } catch (error) {
@@ -491,6 +477,7 @@ export class AttachmentFiles {
     input: {
       sourcePath?: string;
       bytes?: Uint8Array;
+      kind?: "image" | "video";
       name?: string;
       mimeType?: string;
       ownerAgentId?: string;
@@ -506,8 +493,10 @@ export class AttachmentFiles {
     const inputBytes = input.bytes;
     const bytes = inputBytes === undefined ? null : yield* attachmentSync(() => normalizeBytes(inputBytes));
     const size = source?.size ?? bytes?.byteLength ?? 0;
-    if (size > MAX_FILE_BYTES)
-      return yield* attachmentFailure(new Error(sourceText("error.backend.generatedImageTooLarge")));
+    const tooLargeText = sourceText(
+      input.kind === "video" ? "error.backend.generatedVideoTooLarge" : "error.backend.generatedImageTooLarge",
+    );
+    if (size > MAX_FILE_BYTES) return yield* attachmentFailure(new Error(tooLargeText));
 
     const name = sanitizeName(input.name ?? (source ? basename(source.path) : "generated-image.png"));
     const generatedRoot = join(this.#transfersRoot, "generated", id);
@@ -524,20 +513,21 @@ export class AttachmentFiles {
           yield* attachmentCall(() => writeFile(targetPath, bytes, { mode: 0o600 })).pipe(Effect.uninterruptible);
         else throw new Error("Generated image bytes are missing.");
         const stored = yield* attachmentCall(() => stat(targetPath));
-        if (stored.size > MAX_FILE_BYTES) throw new Error(sourceText("error.backend.generatedImageTooLarge"));
+        if (stored.size > MAX_FILE_BYTES) throw new Error(tooLargeText);
         const generatedAttachment: StoredGeneratedAttachment = {
           ...attachmentRecord(
             id,
             name,
             stored.size,
             targetPath,
-            yield* sha256File(targetPath).pipe(Effect.mapError((error) => attachmentFailure(error.cause))),
+            yield* sha256File(targetPath, stored.size).pipe(Effect.mapError((error) => attachmentFailure(error.cause))),
             input.mimeType,
           ),
           ...(input.ownerAgentId ? { ownerAgentId: input.ownerAgentId } : {}),
           ...(input.ownerThreadId !== undefined ? { ownerThreadId: input.ownerThreadId } : {}),
         };
         yield* writeGeneratedManifestEffect(generatedAttachment);
+        yield* this.imageSizes.measure([generatedAttachment]);
         completed = true;
         return generatedAttachment;
       } catch (error) {
@@ -571,6 +561,35 @@ export class AttachmentFiles {
   }).bind(this);
 }
 
+const VERIFIED_FILES_LIMIT = 4096;
+const VERIFIED_FILE_SETTLED_MS = 2_000n;
+const verifiedFiles = new Set<string>();
+
+function fileFingerprint(path: string, sha256: string, metadata: BigIntStats): string {
+  return JSON.stringify([
+    path,
+    sha256,
+    String(metadata.dev),
+    String(metadata.ino),
+    String(metadata.size),
+    String(metadata.mtimeNs),
+    String(metadata.ctimeNs),
+  ]);
+}
+
+function isSettled(metadata: BigIntStats): boolean {
+  const changedMs = (metadata.mtimeNs > metadata.ctimeNs ? metadata.mtimeNs : metadata.ctimeNs) / 1_000_000n;
+  return BigInt(Date.now()) - changedMs > VERIFIED_FILE_SETTLED_MS;
+}
+
+function rememberVerifiedFile(fingerprint: string): void {
+  verifiedFiles.add(fingerprint);
+  for (const oldest of verifiedFiles) {
+    if (verifiedFiles.size <= VERIFIED_FILES_LIMIT) break;
+    verifiedFiles.delete(oldest);
+  }
+}
+
 const resolveManagedAttachmentEffect = Effect.fn("Attachments.resolveManagedAttachment")(
   function* (
     root: string,
@@ -581,13 +600,18 @@ const resolveManagedAttachmentEffect = Effect.fn("Attachments.resolveManagedAtta
         Promise.all([realpath(root), realpath(attachment.path)]),
       );
       if (!isWithin(canonicalRoot, canonicalPath)) return null;
-      const metadata = yield* attachmentCall(() => stat(canonicalPath));
-      if (!metadata.isFile() || metadata.size !== attachment.size) return null;
-      if (
-        (yield* sha256File(canonicalPath).pipe(Effect.mapError((error) => attachmentFailure(error.cause)))) !==
-        attachment.sha256
-      )
-        return null;
+      const metadata = yield* attachmentCall(() => stat(canonicalPath, { bigint: true }));
+      if (!metadata.isFile() || metadata.size !== BigInt(attachment.size)) return null;
+      const fingerprint = fileFingerprint(canonicalPath, attachment.sha256, metadata);
+      if (!verifiedFiles.has(fingerprint)) {
+        if (
+          (yield* sha256File(canonicalPath, attachment.size).pipe(
+            Effect.mapError((error) => attachmentFailure(error.cause)),
+          )) !== attachment.sha256
+        )
+          return null;
+        if (isSettled(metadata)) rememberVerifiedFile(fingerprint);
+      }
       return { path: canonicalPath, mimeType: attachment.mimeType, name: attachment.name };
     } catch {
       return null;
@@ -654,23 +678,47 @@ function manifestAttachment(attachment: StoredAttachment): TransferManifest["att
   };
 }
 
+const retryHeldFile = Effect.fn("Attachments.retryHeldFile")(function* (
+  operation: () => Promise<void>,
+): Effect.fn.Return<void, AttachmentOperationError> {
+  for (let attempt = 0; ; attempt += 1) {
+    const result = yield* Effect.result(attachmentCall(operation).pipe(Effect.uninterruptible));
+    if (Result.isSuccess(result)) return;
+    const wait = HELD_FILE_WAITS_MS[attempt];
+    if (wait === undefined || !isHeldTargetError(result.failure.cause)) return yield* result.failure;
+    yield* Effect.sleep(wait);
+  }
+});
+
+function realpathWithoutNativeResolver(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    realpathByPathParts(path, (error, resolved) => (error ? reject(error) : resolve(resolved)));
+  });
+}
+
 const inspectSourceEffect = Effect.fn("Attachments.inspectSource")(function* (
   sourcePath: string,
 ): Effect.fn.Return<{ path: string; size: number }, AttachmentOperationError> {
-  const path = yield* attachmentCall(() => realpath(sourcePath));
+  const path = yield* attachmentCall(() => realpath(sourcePath)).pipe(
+    Effect.catch(() => attachmentCall(() => realpathWithoutNativeResolver(sourcePath))),
+    Effect.orElseSucceed(() => sourcePath),
+  );
   const metadata = yield* attachmentCall(() => stat(path));
   if (!metadata.isFile())
     return yield* attachmentFailure(
       new Error(sourceText("error.backend.attachmentNotRegularFile", { name: basename(path) })),
     );
   if (metadata.size > MAX_FILE_BYTES)
-    return yield* attachmentFailure(new Error(`${basename(path)} exceeds the 100 MB limit.`));
+    return yield* attachmentFailure(
+      new Error(sourceText("error.attachment.namedFileTooLarge", { name: basename(path) })),
+    );
   return { path, size: metadata.size };
 });
 
 function sanitizeName(path: string): string {
   const value = basename(path)
-    .replace(/[^\p{L}\p{N}._ -]+/gu, "-")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}._ -]+/gu, "-")
     .replace(/^\.+/, "")
     .trim();
   if (!value) return "attachment";
@@ -683,13 +731,16 @@ function sanitizeName(path: string): string {
 function safeArchiveSegment(value: string): string {
   return (
     basename(value)
-      .replace(/[^\p{L}\p{N}._ -]+/gu, "-")
+      .replace(/[^\p{L}\p{M}\p{N}._ -]+/gu, "-")
       .replace(/^\.+/, "")
       .slice(0, 120) || "item"
   );
 }
 
-/** `used` holds lower-case names: macOS and Windows see "Report.txt" and "report.txt" as one file. */
+function fileNameOutsideAsarArchives(name: string): string {
+  return extname(name).toLowerCase() === ".asar" ? `${name}_` : name;
+}
+
 function uniqueName(name: string, used: Set<string>): string {
   if (!used.has(name.toLowerCase())) {
     used.add(name.toLowerCase());
@@ -709,7 +760,6 @@ function attachmentMetadata(
   explicitMimeType?: string,
 ): { kind: AttachmentKind; mimeType: string; previewKind: AttachmentPreviewKind } {
   const inferred = attachmentMimeTypeForName(name);
-  // Media, archives and SVG keep the type of their name even if an importer supplies another MIME type.
   const mimeType =
     inferred.startsWith("audio/") ||
     inferred.startsWith("video/") ||
@@ -722,15 +772,52 @@ function attachmentMetadata(
     : mimeType === "application/pdf"
       ? "pdf"
       : // An email is RFC 822 text, so the lightbox shows it with the text branch. `text` is a
-        // released wire value, and only a server that advertises the eml capability sends an
-        // email at all, so no shipped adapter sees a changed meaning.
         mimeType.startsWith("text/") || mimeType === "application/json" || mimeType === "message/rfc822"
         ? "text"
         : "none";
-  // Providers take only raster image blocks, so an SVG is a file that the agent reads as text.
   const svg = mimeType.split(";", 1)[0]?.trim().toLowerCase() === "image/svg+xml";
   return { kind: previewKind === "image" && !svg ? "image" : "file", mimeType, previewKind };
 }
+
+const HEIF_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "mif2", "msf1"]);
+const HEIF_HEADER_BYTES = 64;
+
+function isHeifImage(header: Uint8Array): boolean {
+  const bytes = Buffer.from(header.subarray(0, HEIF_HEADER_BYTES));
+  if (bytes.length < 12 || bytes.toString("latin1", 4, 8) !== "ftyp") return false;
+  const end = Math.min(bytes.readUInt32BE(0), bytes.length);
+  const brands: string[] = [];
+  for (let offset = 8; offset + 4 <= end; offset += offset === 8 ? 8 : 4) {
+    brands.push(bytes.toString("latin1", offset, offset + 4));
+  }
+  return (
+    !brands.some((brand) => brand === "avif" || brand === "avis") && brands.some((brand) => HEIF_BRANDS.has(brand))
+  );
+}
+
+function heifSafeMimeType(name: string, header: Uint8Array, mimeType?: string): string | undefined {
+  return attachmentMetadata(name, mimeType).kind === "image" && isHeifImage(header)
+    ? "application/octet-stream"
+    : mimeType;
+}
+
+const heifSafeFileMimeType = Effect.fn("Attachments.heifSafeFileMimeType")(function* (
+  name: string,
+  path: string,
+): Effect.fn.Return<string | undefined, AttachmentOperationError> {
+  if (attachmentMetadata(name).kind !== "image") return undefined;
+  const header = yield* attachmentCall(async () => {
+    const file = await open(path, "r");
+    try {
+      const buffer = Buffer.alloc(HEIF_HEADER_BYTES);
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+      return buffer.subarray(0, bytesRead);
+    } finally {
+      await file.close();
+    }
+  });
+  return heifSafeMimeType(name, header);
+});
 
 function attachmentPreviewUrl(id: string): string {
   return `openbot-attachment://file/${id}`;
@@ -743,10 +830,6 @@ export function toAttachmentSummary(attachment: StoredAttachment): AttachmentSum
     name: attachment.name,
     size: attachment.size,
     ...metadata,
-    // `isStoredAttachment` accepts a persisted attachment with no `previewUrl` at all, from before
-    // the field existed. `StoredAttachment extends AttachmentSummary` claims `string | null`, so
-    // tsc cannot see the gap — and an `undefined` reaching the summary fails `isAttachmentSummary`
-    // at the IPC boundary, which would take the whole conversation down with it.
     previewUrl: attachment.previewUrl ?? null,
   };
 }

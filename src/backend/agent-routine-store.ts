@@ -8,14 +8,18 @@ import type {
 import type { OpenBotDatabase } from "./openbot-database";
 import {
   type DueRoutine,
+  type ImportedRoutineRun,
   type OwnedRoutine,
   type OwnedRoutineRun,
   type ReceivedWebhookEvent,
   type RoutineRunStart,
   RoutineStore,
+  type SkippedRunRows,
   type WebhookReceiveResult,
 } from "./routine-store";
 import { ROUTINE_TABLES } from "./routine-tables";
+
+const HIDDEN_AGENT_ROUTINE_PAUSE_COMMAND_ID = "routine:hidden-agent-pause:v1";
 
 export interface DueRoutineTrigger {
   routine: Routine;
@@ -24,11 +28,6 @@ export interface DueRoutineTrigger {
   schedule: DueRoutine["schedule"];
 }
 
-/**
- * The agent-shaped names over the shared store: `ownerId` reads as `agentId` and the run handle
- * reads as `deliveryId`. The SQL, the constraints and the command ids all live in `RoutineStore`,
- * so this file only translates - which is why the callers did not change with the extraction.
- */
 export class AgentRoutineStore extends RoutineStore {
   constructor(database: OpenBotDatabase) {
     super(database, ROUTINE_TABLES.agent);
@@ -59,6 +58,7 @@ export class AgentRoutineStore extends RoutineStore {
             ...(routine.limitPolicy ? { limitPolicy: routine.limitPolicy } : {}),
             ...(routine.missedPolicy ? { missedPolicy: routine.missedPolicy } : {}),
             ...(routine.runIn ? { runIn: routine.runIn } : {}),
+            ...(routine.checkScript ? { checkScript: routine.checkScript } : {}),
           },
           now,
         ),
@@ -77,6 +77,37 @@ export class AgentRoutineStore extends RoutineStore {
     return toRoutine(this.updateRoutine(agentId, fields, now));
   }
 
+  pauseForAgentsHiddenBeforeWork(agentIds: readonly string[], now = new Date()): string[] {
+    if (this.database.commandResult(HIDDEN_AGENT_ROUTINE_PAUSE_COMMAND_ID) !== undefined) return [];
+    const routineIds = agentIds.flatMap((agentId) =>
+      this.listRecords(agentId).flatMap((routine) => (routine.active ? [routine.id] : [])),
+    );
+    this.database.dispatch(
+      HIDDEN_AGENT_ROUTINE_PAUSE_COMMAND_ID,
+      [
+        {
+          aggregateType: "agent-hidden-routine-pause",
+          aggregateId: HIDDEN_AGENT_ROUTINE_PAUSE_COMMAND_ID,
+          eventType: "routine.hidden-agents-paused",
+          payload: { agentIds, routineIds },
+        },
+      ],
+      (db, sequences) => {
+        const pause = db.prepare(
+          `UPDATE ${this.tables.routineTable} SET active = 0, updated_at = ?, last_event_sequence = ?
+           WHERE routine_id = ? AND active = 1`,
+        );
+        for (const routineId of routineIds) pause.run(now.toISOString(), sequences[0] ?? 0, routineId);
+        return null;
+      },
+    );
+    return routineIds;
+  }
+
+  importRuns(agentId: string, routineId: string, runs: readonly ImportedRoutineRun[]): string[] {
+    return this.importRunRows(routineId, agentId, runs);
+  }
+
   listRuns(agentId: string, routineId: string, limit = 50, withSkipped = false): RoutineRun[] {
     return this.listRunRows(agentId, routineId, limit, withSkipped).map(toRun);
   }
@@ -87,6 +118,10 @@ export class AgentRoutineStore extends RoutineStore {
 
   activeRuns(agentId: string, routineId: string): RoutineRun[] {
     return this.activeRunRows(agentId, routineId).map(toRun);
+  }
+
+  openRunDeliveryIds(agentId: string): ReadonlySet<string> {
+    return new Set(this.openRunRows(agentId).flatMap((run) => (run.handleId ? [run.handleId] : [])));
   }
 
   due(now = new Date(), excludedAgentIds: ReadonlySet<string> = new Set()): DueRoutineTrigger[] {
@@ -107,6 +142,11 @@ export class AgentRoutineStore extends RoutineStore {
     return toRun(this.createRunRow(runSource(routine), triggerId, start, scheduledFor));
   }
 
+  recordDue({ agentId, ...fields }: Routine, now: Date, skipReason: string | null): RoutineRun | null {
+    const run = this.recordDueRun({ ...fields, ownerId: agentId }, now, skipReason);
+    return run ? toRun(run) : null;
+  }
+
   receiveWebhook(agentId: string, routineId: string, event: ReceivedWebhookEvent): WebhookReceiveResult<RoutineRun> {
     const result = this.receiveWebhookRow(agentId, routineId, event);
     return result.kind === "started" ? { kind: "started", run: toRun(result.run) } : result;
@@ -120,8 +160,17 @@ export class AgentRoutineStore extends RoutineStore {
     return toRun(this.updateRunRow(runId, status, error));
   }
 
+  skippedBefore(run: RoutineRun): SkippedRunRows {
+    return this.skippedRowsBefore(run.agentId, run.routineId, run.id, run.createdAt);
+  }
+
   runForDelivery(deliveryId: string): RoutineRun | null {
     const run = this.runForHandleRow(deliveryId);
+    return run ? toRun(run) : null;
+  }
+
+  run(runId: string): RoutineRun | null {
+    const run = this.runRow(runId);
     return run ? toRun(run) : null;
   }
 }

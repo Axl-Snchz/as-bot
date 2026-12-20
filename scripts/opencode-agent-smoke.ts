@@ -1,12 +1,3 @@
-// Checks that an OpenCode agent still does its work with the rules of `opencode-agent-defaults.ts`.
-// Runs the real `opencode` provider driver and the real OpenCode binary against a fake model on
-// loopback (`opencode-agent-harness.ts`), with the OpenBot tools of a real agent. In one turn the model
-// calls `write`, `read`, `edit`, `shell`, `glob`, `grep`, a `general` subagent, and `execute` with the
-// OpenBot `ask_user` tool, which the Code Mode catalog does not show. Then a second process starts
-// with the user's own rules: a global config with the catch-all `"*": "allow"`, a pattern that allows
-// `opencode_read_mcp_resource` and a pattern that allows the `report` skill, and a project rule that
-// allows `question`. The user's rules must win, and OpenBot's other rules must stay.
-// `OPENCODE_CLI=<opencode> bun run smoke:opencode-agent`. Writes .openbot-build/opencode-agent-smoke/report.json.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -32,7 +23,6 @@ const ANSWER = "Blue, please.";
 
 interface StepReport {
   tool: string;
-  /** The tool result that OpenCode sent back to the model, shortened. */
   result: string;
 }
 
@@ -68,12 +58,11 @@ const steps: ModelAnswer[] = [
   {
     tool: "execute",
     arguments: {
-      code: 'return await tools.openbot.ask_user({ questions: [{ id: "color", question: "Which color?" }] });',
+      code: 'return { answer: await tools.openbot.ask_user({ questions: [{ id: "color", question: "Which color?" }] }), paths: (await search("models")).items.map(tool => tool.path) };',
     },
   },
 ];
 
-/** The text of the last tool result in a request. */
 function lastToolResult(request: ModelRequest): string {
   const tool = getArray(request.body, "messages")
     .filter((message) => getString(message, "role") === "tool")
@@ -91,7 +80,6 @@ function answerHost(client: AgentClient): void {
       client.respond(request.id, { success: true, contentItems: [{ type: "inputText", text: ANSWER }] });
       return;
     }
-    // A permission request: OpenBot's own approval flow is not under test here.
     client.respond(request.id, { decision: "accept" });
   });
 }
@@ -119,7 +107,6 @@ try {
   delete process.env.OPENCODE_CONFIG;
   await harness.writeGlobalConfig({});
 
-  // Part 1: OpenBot's rules, and every core tool in one turn.
   harness.script = (request) => {
     if (request.lastUser.includes(SUBAGENT_MARKER)) {
       report.subagentRequests += 1;
@@ -151,7 +138,10 @@ try {
     assert.ok(!catalog.opencode.includes(tool), `The catalog still lists ${tool}.`);
   for (const tool of ["write", "read", "edit", "shell", "glob", "grep", "subagent", "skill", "webfetch", "execute"])
     assert.ok(first.tools.includes(tool), `The request does not offer ${tool}.`);
-  assert.ok(catalog.opencode.includes("models"), "The catalog lost opencode.models.");
+  assert.ok(
+    report.steps.find((step) => step.tool === "execute")?.result.includes("tools.opencode.models"),
+    "OpenCode cannot find the models tool.",
+  );
 
   assert.deepEqual(
     report.steps.map((step) => step.tool),
@@ -167,17 +157,31 @@ try {
   assert.match(result("glob"), /a\.txt/u);
   assert.match(result("grep"), /a\.txt/u);
   assert.ok(report.subagentRequests > 0, "The subagent sent no request.");
-  assert.match(result("subagent"), /done/u);
+  const child = result("subagent");
+  const sessionId = /sessionID: (ses_\w+)/u.exec(child)?.[1];
+  if (sessionId) {
+    const completion = harness.requests
+      .flatMap((request) => getArray(request.body, "messages"))
+      .find(
+        (message) =>
+          getString(message, "role") === "user" && getString(message, "content")?.includes(`sessionID="${sessionId}"`),
+      );
+    assert.match(getString(completion, "content") ?? "", /state="completed"[^>]*>\s*done\s*<\/background-result>/u);
+  } else {
+    assert.match(child, /done/u);
+  }
   assert.deepEqual(report.openbotToolCalls, ["openbot.ask_user"]);
   assert.ok(result("execute").includes(ANSWER), `execute did not return the answer: ${result("execute")}`);
   await runCauseEffect(client.stop());
 
-  // Part 2: the user's own rules win.
   await harness.writeGlobalConfig({
     permission: { "*": "allow", "opencode_read_mcp_*": "allow", skill: { "rep*": "allow" } },
   });
   await writeFile(join(workspace, "opencode.json"), `${JSON.stringify({ permission: { question: "allow" } })}${NL}`);
-  harness.script = () => ({ text: "OK" });
+  harness.script = (request) =>
+    request.toolResults > 0
+      ? { text: "OK" }
+      : { tool: "execute", arguments: { code: 'return (await search("mcp_resource")).items.map(tool => tool.path);' } };
   const userClient = harness.createClient();
   answerHost(userClient);
   userClient.start();
@@ -186,9 +190,11 @@ try {
   assert.equal(userTurn.error, null, `The turn failed: ${userTurn.error}`);
   const userRequest = harness.requests.filter((request) => request.tools.length > 0).at(-1);
   assert.ok(userRequest, "OpenCode sent no request with tools.");
-  const defaults = JSON.parse(
-    await readFile(join(harness.root, "provider-state", "opencode", "openbot-agent-defaults.json"), "utf8"),
-  );
+  const defaultsFile =
+    Number.parseInt(report.openCodeVersion, 10) >= 2
+      ? "openbot-agent-approval-defaults.json"
+      : "openbot-agent-defaults.json";
+  const defaults = JSON.parse(await readFile(join(harness.root, "provider-state", "opencode", defaultsFile), "utf8"));
   report.userRules = {
     tools: [...userRequest.tools].sort(),
     skills: listedSkills(userRequest.system),
@@ -198,13 +204,12 @@ try {
   assert.ok(userRequest.tools.includes("question"), "The project rule did not bring back the question tool.");
   assert.ok(report.userRules.skills.includes("report"), "The global pattern did not keep the report skill.");
   assert.ok(
-    report.userRules.catalog.opencode.includes("read_mcp_resource"),
+    lastToolResult(userRequest).includes("tools.opencode.read_mcp_resource"),
     "The global pattern did not keep opencode.read_mcp_resource.",
   );
-  // The catch-all `"*"` does not count as a choice about these rules.
   assert.ok(!report.userRules.skills.includes("opencode"), "OpenBot's rule for the opencode skill is gone.");
   assert.ok(
-    !report.userRules.catalog.opencode.includes("list_mcp_resources"),
+    !lastToolResult(userRequest).includes("tools.opencode.list_mcp_resources"),
     "The catalog lists list_mcp_resources again.",
   );
   report.passed = true;

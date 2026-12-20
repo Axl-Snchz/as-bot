@@ -1,14 +1,3 @@
-// Checks that a phone notification and a Live Activity show the lead of an agent message, not all of
-// it, and in words that a person reads (issue #3930): no code blocks, headings, mail headers, tool
-// names or redaction marks. The secrets stay hidden, and a command with a hidden secret cannot be
-// approved from the Live Activity. A run in a routine thread shows its answer from that thread, and
-// the notification opens that thread.
-//
-// It runs the real phone notification service and the real Live Activity push service, with a
-// synthetic conversation, runtime snapshot and read state, and a send that records the requests. It
-// opens each send with the keys of the phone, as the phone does. It sends nothing.
-// Run it with `bun run test:notification-summary`.
-// Writes .openbot-build/notification-summary-e2e/report.json.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -87,6 +76,65 @@ const REPLIES = [
     text: "Here is what I found:\n- The build fails on Linux.\n- The cache is stale.\n\nNext I will fix the cache.",
     expected: "Here is what I found: The build fails on Linux. The cache is stale.",
   },
+  {
+    name: "an HTML poster in a code block shows its title",
+    text: [
+      "```html",
+      "<!DOCTYPE html>",
+      "<html><head><title>Q&amp;A night &ndash; Friday</title><style>body { background: #000; }</style></head>",
+      "<body><h1>Join us</h1></body></html>",
+      "```",
+    ].join("\n"),
+    expected: "Q&A night – Friday",
+  },
+  {
+    name: "an HTML poster with long styles and no title shows its heading",
+    text: [
+      "<!DOCTYPE html>",
+      `<html><head><style>${".card { color: #111; padding: 8px; } ".repeat(80)}</style></head>`,
+      '<body><script>document.title = "x";</script><h1>Weekly poster</h1><p>Team lunch on Friday.</p></body></html>',
+    ].join("\n"),
+    expected: "Weekly poster",
+  },
+  {
+    name: "a lead line before an HTML code block wins",
+    text: "Here is your weekly poster.\n\n```html\n<!DOCTYPE html>\n<html><body><h1>Weekly poster</h1></body></html>\n```",
+    expected: "Here is your weekly poster.",
+  },
+  {
+    name: "an HTML page with no visible words shows the fixed text",
+    text: "<html><head><style>body { color: red; }</style></head><body></body></html>",
+    expected: "Finished working.",
+  },
+  {
+    name: "an HTML page hides a key in a script and an encoded key in its text",
+    text: `<html><body><script>const key = "sk-live-4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c";</script><p>Run ${SECRET_COMMAND.replace("'", "&#39;")} now.</p></body></html>`,
+    expected: "Run curl -H 'Authorization: •••' https://api.example.com now.",
+  },
+  {
+    name: "an HTML page skips a picture title and a commented title",
+    text: "<!DOCTYPE html><html><body><svg><title>Logo</title></svg><!-- <title>old</title> --><h1>Team lunch</h1></body></html>",
+    expected: "Team lunch",
+  },
+  {
+    name: "an HTML page cut inside a key shows no part of the key",
+    text: (() => {
+      const start = "<html><head><style>";
+      const end = "</style></head><body><p>";
+      return `${start}${"a".repeat(19_990 - start.length - end.length)}${end}sk-live-4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c</p></body></html>`;
+    })(),
+    expected: "Finished working.",
+  },
+  {
+    name: "a sentence that starts with a script tag stays a sentence",
+    text: "<script> tags are blocked by CSP here. I moved the code to app.js.",
+    expected: "tags are blocked by CSP here. I moved the code to app.js.",
+  },
+  {
+    name: "a reply with only other code keeps its first code line",
+    text: "```ts\nconst plan = pickPlan(team);\n```",
+    expected: "const plan = pickPlan(team);",
+  },
 ];
 
 const events = new EventEmitter<{ event: [AgentEvent] }>();
@@ -139,7 +187,6 @@ function page(): ConversationPage {
   };
 }
 
-/** The routine thread. Its run's answer is not in the agent's chat page. */
 function routineThread(agentId: string, taskId: string): ConversationSnapshot {
   if (agentId !== AGENT || taskId !== ROUTINE_TASK) throw new Error("The routine thread is unknown.");
   return {
@@ -194,6 +241,7 @@ const agents = {
   readConversationPageFor: () => Effect.succeed(page()),
   readTask: routineThread,
   getRuntimeSnapshot: snapshot,
+  listTaskReads: () => [],
   listConversationReads: () =>
     Object.fromEntries(
       state.unread
@@ -243,13 +291,11 @@ const phones = new PushNotificationService({
 const androidSecret = randomBytes(LIVE_ACTIVITY_SECRET_BYTES);
 const iphoneSecret = randomBytes(LIVE_ACTIVITY_SECRET_BYTES);
 
-/** The fields of an opened send that this check reads: a notification body, or Live Activity props. */
 interface OpenedSend {
   body: string | null;
   threadId: string | null;
   mode: string | null;
   detail: string | null;
-  /** Whether each Live Activity button is the prominent one, as Approve is. */
   prominentButtons: boolean[];
 }
 
@@ -270,7 +316,6 @@ function open(sealed: string, keys: { seal: Uint8Array; tag: Uint8Array }): Open
   };
 }
 
-/** Waits until `ready` gives a value, or fails at the deadline. */
 function waitFor<T>(what: string, ready: () => T | null): Promise<T> {
   return new Promise((resolveValue, reject) => {
     const deadline = setTimeout(() => {
@@ -289,7 +334,6 @@ function waitFor<T>(what: string, ready: () => T | null): Promise<T> {
   });
 }
 
-/** The props of the newest Live Activity update that `accept` takes. */
 function activityProps(from: number, accept: (props: OpenedSend) => boolean) {
   return waitFor("Live Activity update", () => {
     for (const push of activityPushes.slice(from).reverse()) {
@@ -311,7 +355,6 @@ async function step(name: string, run: () => Promise<unknown>): Promise<void> {
   }
 }
 
-/** A text that a person reads: no redaction marks, tool names, headers or code fences. */
 function assertReadable(text: string): void {
   assert.ok(!text.includes("[redacted"), "A redaction mark shows.");
   assert.ok(!/openbot\.\w+_\w+/u.test(text), "A tool name shows.");
@@ -366,8 +409,9 @@ try {
   await step("phone notification: a run in a routine thread shows its answer and opens the thread", async () => {
     const from = sent.length;
     events.emit("event", {
-      type: "routine-thread-turn-completed",
+      type: "thread-turn-completed",
       taskId: ROUTINE_TASK,
+      routine: true,
       turn: {
         type: "turn-completed",
         agentId: AGENT,

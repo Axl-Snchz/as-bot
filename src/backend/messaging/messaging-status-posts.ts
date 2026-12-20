@@ -7,15 +7,12 @@ const logger = createOpenBotLogger("messaging-status-posts");
 
 const Target = Schema.Struct({ platformChannelId: Schema.String, replyThreadId: Schema.NullOr(Schema.String) });
 
-/**
- * The last post of a turn that did not reach the platform. It is sent when the connection is back.
- * The text is the one that would have gone out, so a secret is already taken out of an answer.
- */
 const PendingFinal = Schema.Struct({
   answer: Schema.Boolean,
   text: Schema.String,
-  /** The reaction that shows on the person's message, or null for a follow-up turn. */
   reaction: Schema.NullOr(Schema.Literals(["done", "stopped", "failed"])),
+  replacesAnswer: Schema.optional(Schema.Boolean),
+  clearsReceived: Schema.optional(Schema.Boolean),
 });
 export type PendingFinal = typeof PendingFinal.Type;
 
@@ -25,6 +22,7 @@ const StatusPost = Schema.Struct({
   messageId: Schema.NullOr(Schema.String),
   stopToken: Schema.NullOr(Schema.String),
   final: Schema.optional(PendingFinal),
+  mergedMessageIds: Schema.optional(Schema.Array(Schema.String)),
 });
 export type StatusPost = typeof StatusPost.Type;
 
@@ -35,22 +33,14 @@ const StatusPostsFile = Schema.Struct({
   version: Schema.Literal(1),
   posts: Schema.Record(Schema.String, StatusPost),
   stops: Schema.Record(Schema.String, StopButton),
+  receivedReactions: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 const decodeStatusPostsFile = Schema.decodeUnknownSync(StatusPostsFile);
 
-/**
- * Owns the status posts that wait for the end of a turn, by `linkId:platformMessageId`, and the Stop
- * buttons in them, by token. They are kept in a file, so that after a restart OpenBot still edits the
- * "Waiting" and "Working" posts of the requests that ended while it was closed, and a Stop button
- * still works. With no path, they are kept in memory only.
- */
 export class MessagingStatusPosts {
   readonly posts = new Map<string, StatusPost>();
   readonly stops = new Map<string, StopButton>();
-  /**
-   * The posts that came from the file and that this run has not changed. Only for these is a request
-   * that is not pending a request that ended while OpenBot was closed.
-   */
+  readonly receivedReactions = new Map<string, string>();
   readonly restored = new Set<string>();
   readonly #path: string | null;
   readonly #writes = Semaphore.makeUnsafe(1);
@@ -59,10 +49,6 @@ export class MessagingStatusPosts {
     this.#path = path;
   }
 
-  /**
-   * Reads the file at once, with no wait. A missing or unreadable file starts empty: the posts it
-   * named stay as they are on the platform. Posts of a connection that is gone are left out.
-   */
   load(connectionIds: ReadonlySet<string>): void {
     const path = this.#path;
     if (!path) return;
@@ -81,9 +67,10 @@ export class MessagingStatusPosts {
     }
     for (const [token, stop] of Object.entries(file.stops))
       if (connectionIds.has(stop.connectionId)) this.stops.set(token, stop);
+    for (const [key, connectionId] of Object.entries(file.receivedReactions ?? {}))
+      if (connectionIds.has(connectionId)) this.receivedReactions.set(key, connectionId);
   }
 
-  /** Writes the current posts. A failed write is logged: the posts in memory still work. */
   readonly save = Effect.fn("MessagingStatusPosts.save")(function* (this: MessagingStatusPosts) {
     const path = this.#path;
     if (!path) return;
@@ -91,7 +78,12 @@ export class MessagingStatusPosts {
       Effect.suspend(() =>
         writeJsonFileAtomically(
           path,
-          { version: 1, posts: Object.fromEntries(this.posts), stops: Object.fromEntries(this.stops) },
+          {
+            version: 1,
+            posts: Object.fromEntries(this.posts),
+            stops: Object.fromEntries(this.stops),
+            receivedReactions: Object.fromEntries(this.receivedReactions),
+          },
           { createDirectory: true },
         ),
       ).pipe(

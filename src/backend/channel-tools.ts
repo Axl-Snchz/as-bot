@@ -1,9 +1,11 @@
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { z } from "zod";
+import { channelHistoryScopeShape } from "./channel-history-scope";
 import { CHANNEL_REPLY_CHARACTERS, CHANNEL_REPLY_LIMIT } from "./channel-replies";
 import {
   routineInstructionZodSchema,
   routineLimitPolicyZodSchema,
+  routineMissedPolicyUpdateZodSchema,
   routineMissedPolicyZodSchema,
   routineScheduleZodSchema,
 } from "./routine-tool-schema";
@@ -28,18 +30,20 @@ const PERSON_ONLY =
 export const CHANNEL_TOOL_DEFINITIONS: readonly { name: string; description: string; shape: z.ZodRawShape }[] = [
   {
     name: "channel_history",
-    description: "Read earlier shared channel messages. This never starts another agent.",
+    description:
+      "Read earlier shared channel messages, newest first. after and before (ISO times) and taskIds and excludeTaskIds (runs) filter them. Give olderCursor as beforeSequence with the same filters for the next page. This never starts another agent.",
     shape: {
       beforeSequence: z.number().int().min(0).optional(),
       attachmentId: z.string().optional(),
       messageId: z.string().optional(),
       offset: z.number().int().min(0).optional(),
+      ...channelHistoryScopeShape,
     },
   },
   {
     name: "channel_assign",
     description:
-      "Assign one specific subtask to another channel member. You stay the owner: integrate the result and report to the user. End your turn while waiting for required results. Use only inside a channel task; for direct teammate work outside a channel use openbot.send_message.",
+      "Give a subtask to another member only when the person asks for that member or for help, or a part needs their role. You stay the owner: integrate the result and report. End your turn to wait for needed results. In a channel task only; else use openbot.send_message.",
     shape: handoff,
   },
   {
@@ -69,15 +73,14 @@ export const CHANNEL_TOOL_DEFINITIONS: readonly { name: string; description: str
   },
   {
     name: "channel_remember",
-    description:
-      "Save one short, durable fact about this channel that every member should keep. Save the same text again to correct it. This writes immediately.",
+    description: `Save one durable fact for every channel member to keep, up to ${INPUT_LIMITS.agentMemoryText} characters. Save the same text again to correct it. This writes immediately.`,
     shape: { text: z.string().min(1).max(INPUT_LIMITS.agentMemoryText) },
   },
   {
     name: "channel_forget_memory",
     description:
-      "Delete one saved channel memory when the user asks the channel to forget it. Give its text exactly as it is listed.",
-    shape: { text: z.string().min(1).max(INPUT_LIMITS.agentMemoryText) },
+      "Delete one saved channel memory when the user asks the channel to forget it. Give the memoryId from its line.",
+    shape: { memoryId: z.string().max(INPUT_LIMITS.agentMemoryText).optional() },
   },
   {
     name: "channel_add_member",
@@ -123,7 +126,7 @@ export const CHANNEL_TOOL_DEFINITIONS: readonly { name: string; description: str
       schedule: routineScheduleZodSchema.optional(),
       active: z.boolean().optional(),
       limitPolicy: routineLimitPolicyZodSchema.optional(),
-      missedPolicy: routineMissedPolicyZodSchema.optional(),
+      missedPolicy: routineMissedPolicyUpdateZodSchema.optional(),
     },
   },
   {

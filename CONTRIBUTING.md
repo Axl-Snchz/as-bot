@@ -5,7 +5,7 @@ review.
 
 ## What you can send
 
-These rules apply to people outside the `nightly-labs` organization. Organization members and
+These rules apply to people outside the `openbot-hub` organization. Organization members and
 users with write access to this repository skip them. So do their agents, which act as
 `openbotgit[bot]` through the OpenBot GitHub App.
 
@@ -25,7 +25,7 @@ These need an issue with the `approved` label before you write code:
 - Large refactors, new dependencies, and changes to migrations, IPC contracts, the Team API,
   security boundaries, or CI.
 
-To propose one, open a [feature request](https://github.com/nightly-labs/openbot/issues/new?template=feature_request.yml)
+To propose one, open a [feature request](https://github.com/openbot-hub/openbot/issues/new?template=feature_request.yml)
 and wait. A maintainer adds `approved` when the change fits OpenBot. Then link the issue in your
 pull request with `Closes #<number>`.
 
@@ -54,7 +54,7 @@ A maintainer who reopens a closed pull request starts a new 7-day period.
 ## Development setup
 
 ```bash
-git clone https://github.com/nightly-labs/openbot.git
+git clone https://github.com/openbot-hub/openbot.git
 cd openbot
 bun install --frozen-lockfile
 bun run check
@@ -66,6 +66,9 @@ Coding agents skip `bun run check`: see [AGENTS.md, Checks](AGENTS.md#checks).
 The supported toolchain is pinned in `package.json`. Use stable Bun 1.4.2, TypeScript 7, Vite 7, and the
 existing Biome configuration. Biome is the only lint and format tool. Do not add a second linter,
 Prettier, a second state library, or a UI kit without first discussing the architectural cost.
+Keep `@biomejs/biome` at 2.5.x. Do not merge an update to 2.6 or later, also from Dependabot, without
+a maintainer decision: 2.6 makes nursery rules that this repository sets as errors report correct
+code, and it formats Markdown and YAML by default.
 The Biome configuration also loads the repository-owned GritQL rules in
 `tools/biome/anti-slop/rules`. Fix these findings at the domain boundary. Do not suppress a rule or
 replace a concrete contract with a broad dictionary type.
@@ -111,10 +114,9 @@ guide.
 Every push to a branch in this repository runs the automated reviewer, and it blocks the merge on
 an unresolved P0 or P1 finding. A pull request from a fork is the exception: GitHub gives a fork's
 push run a read-only token, so it could not publish a review even if it produced one. Ask a
-maintainer to add the `norbiai` label, or to comment `/norbiai review`. Both run this
-repository's own copy of the workflow, where the token can publish, and either can be repeated
-after a push — the label is removed once the review runs, so re-applying it asks again. Two ways
-past a finding:
+maintainer to comment `/norbiai review`. The comment runs this repository's own copy of the
+workflow, where the token can publish, and it can be repeated after a push. A draft gets no review
+on push either; the same comment asks for one. Two ways past a finding:
 
 1. Fix it and push. The next review classifies the finding `[RESOLVED]`.
 2. Show it is wrong. Comment the concrete reason — the guard it misses, the line that already
@@ -128,8 +130,7 @@ comments from someone who can merge the pull request are read — organization m
 is not enough, and on a fork that means the recheck has to be asked for by a maintainer rather than
 by you — and only those written after the review being answered, plus the comment that asked for
 the recheck whatever its timestamp says. That one is passed to the reviewer whole; the older
-responses share a size budget and are dropped from the oldest end. A label carries no argument of
-its own, so write the rebuttal as a comment first and label afterwards.
+responses share a size budget and are dropped from the oldest end.
 
 ### The reviewer
 
@@ -142,8 +143,8 @@ large diff can reach the job's time limit: split the pull request.
 A review after a push reads only the commits since the last successful review, and rechecks the
 earlier findings against the full current code. A rebuttal on an unchanged commit reads no new code.
 The first review, a review after a rebase or a merge of the base branch, and a review asked for with
-the `norbiai` label read the whole pull request. Add the label when a change since the last review
-needs the whole pull request read again.
+a `/norbiai full review` comment read the whole pull request. Use that comment when a change since
+the last review needs the whole pull request read again.
 
 Claude Code can only read: it gets the Read, Grep and Glob tools and the `git diff`, `git show`,
 `git log` and `git ls-files` commands. It does not load the pull request's own settings, hooks,
@@ -156,9 +157,10 @@ Preserve the following boundaries, and their tests where they exist:
 - Electron sandboxing, context isolation, navigation policy, and IPC sender validation.
 - Attachment realpath, MIME, size, quota, and managed-protocol checks.
 - Queue serialization, idempotency, crash reconciliation, and atomic persistence.
-- The browser tabs' page preload (`src/preload/browser-page.ts`): it only changes page values in the
-  page world. It has no IPC and exposes no world, so a page gets no `window.openbot` and no path to
-  main. `scripts/verify-preload-bundle.ts` checks this.
+- The browser tabs' page preload (`src/preload/browser-page.ts`) and service worker preload
+  (`src/preload/browser-service-worker.ts`): they only change page values in the page world. They
+  have no IPC and expose no world, so a page gets no `window.openbot` and no path to main.
+  `scripts/verify-preload-bundle.ts` checks this.
 - Secret redaction and agent child-process cleanup.
 
 Full agent access is intentional today, but new privileges or network surfaces still require an
@@ -179,7 +181,7 @@ Bun does not resolve a version that is less than 3 days old (`minimumReleaseAge`
 and Dependabot waits the same time. Only `@norbert_bodziony/bloub`, which the maintainer publishes,
 is excluded. Only the packages in `trustedDependencies` in `package.json` can
 run install scripts. If a new dependency needs its install script, add it to that list and give the
-reason in the `bunfig.toml` comment. `bun pm untrusted` shows the blocked scripts.
+reason in the pull request. `bun pm untrusted` shows the blocked scripts.
 
 ## Licensing
 

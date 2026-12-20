@@ -13,6 +13,7 @@ import {
   encodeTeamProtocolV2Frame,
   TEAM_PROTOCOL_V2_MAX_FILE_BYTES,
   TEAM_PROTOCOL_V2_MAX_FILE_SET_BYTES,
+  type TeamProtocolV2FileControlFrame,
 } from "@openbot/contracts/team-protocol/v2";
 import { sourceText } from "@openbot/i18n/source";
 import { Deferred, Effect, Result, Semaphore } from "effect";
@@ -22,12 +23,26 @@ import { RemoteWorkflowError, remoteCall, remoteDecode, toRemoteWorkflowError } 
 import type { TeamWebRtcBridge } from "./team-webrtc-bridge";
 
 const FILE_CHUNK_BYTES = 60 * 1024;
+const FILE_PART_BYTES = FILE_CHUNK_BYTES * 16;
 const ACK_INTERVAL_BYTES = 1024 * 1024;
 const TRANSFER_RESUME_MILLISECONDS = 10 * 60_000;
-// A stopped request keeps its watch this long, so a file that the host opens after the stop is refused.
 const STOPPED_WATCH_MILLISECONDS = 60_000;
+const SPOOL_BYTES = TEAM_PROTOCOL_V2_MAX_FILE_SET_BYTES + TEAM_PROTOCOL_V2_MAX_FILE_BYTES;
+
+interface SpoolReservation {
+  peerId: string;
+  size: number;
+  reserved: number;
+}
+
+function spoolReservation(expectedSize: number | undefined): number {
+  if (expectedSize === undefined || !Number.isSafeInteger(expectedSize) || expectedSize < 0)
+    return TEAM_PROTOCOL_V2_MAX_FILE_BYTES;
+  return Math.min(expectedSize, TEAM_PROTOCOL_V2_MAX_FILE_BYTES);
+}
 
 type BridgeEvents = TeamWebRtcBridge extends EventEmitter<infer Events> ? Events : never;
+type FileOpenFrame = Extract<TeamProtocolV2FileControlFrame, { type: "file-open" }>;
 type FileTransferBridge = Pick<EventEmitter<BridgeEvents>, "on" | "off"> &
   Pick<TeamWebRtcBridge, "send" | "disconnectPeer">;
 
@@ -50,32 +65,26 @@ interface OutgoingTransfer {
   name: string;
   mimeType: string;
   size: number;
-  /** Returns `length` bytes at `offset`. The source is memory or a file in the transfer directory. */
   read: (offset: number, length: number) => Promise<Uint8Array>;
   sha256: string;
   acknowledged: number;
   acknowledgementGeneration: number;
+  awaitingOpenReply: boolean;
   lastProgressAt: number;
   cancelled: Error | null;
-  /** Gets the bytes that the peer confirmed, after each acknowledgement. */
   onProgress?: ((acknowledged: number, size: number) => void) | undefined;
+  requestId?: string | undefined;
 }
 
-/** A request that waits for one file from a peer, and the file that it took, when one opened. */
 interface IncomingWatch {
   peerId: string;
   size: number;
   onProgress: (received: number, size: number) => void;
   transferId: string | null;
-  /** Each file that the watch took. A file of a stopped request of the same size can come first. */
   taken: string[];
   stopped: boolean;
 }
 
-/**
- * Ends a watch. `end` gets the file that the answer names, or `null`, and removes the other files that
- * the watch took. `stop` also refuses its file, so the host stops sending it.
- */
 export interface IncomingFileWatch {
   end: (answered: string | null) => void;
   stop: Effect.Effect<void>;
@@ -90,7 +99,6 @@ export interface ReceivedWebRtcFile {
   path: string;
 }
 
-/** A file that the protocol cannot send. The peer gets the reason, not a generic host failure. */
 export class TeamFileTooLargeError extends Error {}
 
 export class TeamWebRtcFileTransfer {
@@ -102,9 +110,10 @@ export class TeamWebRtcFileTransfer {
   readonly #acceptPeer: (peerId: string) => boolean;
   readonly #incoming = new Map<string, IncomingTransfer>();
   readonly #outgoing = new Map<string, OutgoingTransfer>();
-  /** The streams that `sendStream` still writes to disk, with the bytes written so far. */
-  readonly #writing = new Set<{ peerId: string; size: number }>();
+  readonly #writing = new Set<SpoolReservation>();
+  readonly #spoolWaiting = new Set<SpoolReservation>();
   readonly #completed = new Map<string, ReceivedWebRtcFile>();
+  readonly #waitingOpens = new Map<string, { peerId: string; frame: FileOpenFrame }>();
   readonly #watches = new Set<IncomingWatch>();
   readonly #expirationTimers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #waiters = new Map<
@@ -116,7 +125,6 @@ export class TeamWebRtcFileTransfer {
     }
   >();
   #frames = Semaphore.makeUnsafe(1);
-  /** The last frame that `#onData` started. The next frame waits until it ends. */
   #lastFrame: Deferred.Deferred<void> | null = null;
   readonly #connectedPeers = new Set<string>();
   readonly #stateWaiters = new Set<() => void>();
@@ -142,9 +150,14 @@ export class TeamWebRtcFileTransfer {
     this.#notifyStateChange();
   }
 
-  /** Whether a transfer is moving right now, either direction. Completed files waiting for pickup do not count. */
   hasActiveTransfers(): boolean {
-    return this.#incoming.size > 0 || this.#outgoing.size > 0 || this.#writing.size > 0;
+    return (
+      this.#incoming.size > 0 ||
+      this.#outgoing.size > 0 ||
+      this.#writing.size > 0 ||
+      this.#spoolWaiting.size > 0 ||
+      this.#waitingOpens.size > 0
+    );
   }
 
   readonly send = Effect.fn("TeamFileTransfer.send")(function* (
@@ -160,7 +173,7 @@ export class TeamWebRtcFileTransfer {
     return yield* this.#owned(
       Effect.gen({ self: this }, function* () {
         const { bytes } = input;
-        yield* remoteDecode(() => this.#checkOutgoing(peerId, bytes.byteLength));
+        yield* remoteDecode(() => this.#checkOutgoing(bytes.byteLength));
         return yield* this.#sendOutgoingEffect(peerId, {
           name: input.name,
           mimeType: input.mimeType,
@@ -173,17 +186,16 @@ export class TeamWebRtcFileTransfer {
     );
   }).bind(this);
 
-  /**
-   * Sends a stream, such as a Team API response body, without holding it in memory. `file-open`
-   * needs the size and the SHA-256 before the first chunk, so the stream goes to a file in the
-   * transfer directory first. The chunks, also the ones sent again after a resume, come from that
-   * file. The file is removed when the transfer ends.
-   */
-
   readonly sendStream = Effect.fn("TeamFileTransfer.sendStream")(function* (
     this: TeamWebRtcFileTransfer,
     peerId: string,
-    input: { name: string; mimeType: string; body: AsyncIterable<Uint8Array> | Iterable<Uint8Array> },
+    input: {
+      name: string;
+      mimeType: string;
+      body: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+      expectedSize?: number | undefined;
+      requestId?: string | undefined;
+    },
   ): Effect.fn.Return<{ transferId: string; size: number }, RemoteWorkflowError> {
     return yield* this.#owned(
       Effect.gen({ self: this }, function* () {
@@ -191,21 +203,25 @@ export class TeamWebRtcFileTransfer {
           return yield* new RemoteWorkflowError({
             cause: new Error(sourceText("error.remote.fileTransportIsStopped")),
           });
+        const { expectedSize } = input;
+        if (expectedSize !== undefined) yield* remoteDecode(() => this.#checkOutgoing(expectedSize));
         yield* remoteCall(() => mkdir(this.#directory, { recursive: true, mode: 0o700 }));
         const path = join(this.#directory, `${randomUUID()}.outgoing`);
         let file: FileHandle | null = null;
-        // The bytes on disk count against the file set limit while they are written, so parallel
-        // streams cannot write more than the limit before the check.
-        const pending = { peerId, size: 0 };
+        const deadline = Date.now() + this.#resumeMilliseconds;
+        const pending: SpoolReservation = { peerId, size: 0, reserved: spoolReservation(input.expectedSize) };
         return yield* Effect.acquireUseRelease(
           Effect.sync(() => {
-            this.#writing.add(pending);
+            this.#spoolWaiting.add(pending);
             recordRestartActivity();
           }),
           () =>
             Effect.gen({ self: this }, function* () {
+              yield* this.#waitUntilEffect(() => this.#reserveSpool(pending), deadline).pipe(
+                Effect.mapError((error) => this.#noRoomError(error)),
+              );
               const hash = createHash("sha256");
-              const check = (size: number) => this.#checkOutgoing(peerId, size, pending);
+              const check = (size: number) => this.#checkSpool(pending, size);
               yield* remoteCall(() =>
                 pipeline(
                   Readable.from(input.body),
@@ -224,27 +240,31 @@ export class TeamWebRtcFileTransfer {
               const size = pending.size;
               const source = yield* remoteCall(() => open(path, "r"));
               file = source;
-              // No `await` between this check and `#sendOutgoing`, which adds the transfer: two parallel
-              // streams cannot both pass the file set limit.
-              this.#writing.delete(pending);
-              yield* remoteDecode(() => this.#checkOutgoing(peerId, size));
-              const transferId = yield* this.#sendOutgoingEffect(peerId, {
-                name: input.name,
-                mimeType: input.mimeType,
-                size,
-                sha256: hash.digest("hex"),
-                read: async (offset, length) => {
-                  const bytes = new Uint8Array(length);
-                  const { bytesRead } = await source.read(bytes, 0, length, offset);
-                  if (bytesRead !== length) throw new Error("The outgoing WebRTC file is incomplete.");
-                  return bytes;
+              yield* remoteDecode(() => this.#checkOutgoing(size));
+              const transferId = yield* this.#sendOutgoingEffect(
+                peerId,
+                {
+                  name: input.name,
+                  mimeType: input.mimeType,
+                  size,
+                  sha256: hash.digest("hex"),
+                  requestId: input.requestId,
+                  read: async (offset, length) => {
+                    const bytes = new Uint8Array(length);
+                    const { bytesRead } = await source.read(bytes, 0, length, offset);
+                    if (bytesRead !== length) throw new Error("The outgoing WebRTC file is incomplete.");
+                    return bytes;
+                  },
                 },
-              });
+                deadline,
+              );
               return { transferId, size };
             }),
           () =>
             Effect.gen({ self: this }, function* () {
+              this.#spoolWaiting.delete(pending);
               this.#writing.delete(pending);
+              this.#notifyStateChange();
               yield* remoteCall(() => (file ? file.close() : Promise.resolve())).pipe(Effect.catch(() => Effect.void));
               yield* remoteCall(() => rm(path, { force: true }));
             }),
@@ -253,24 +273,52 @@ export class TeamWebRtcFileTransfer {
     );
   }).bind(this);
 
-  /** `own` is the stream that asks, so its bytes on disk are not counted twice. */
-  #checkOutgoing(peerId: string, size: number, own?: { peerId: string; size: number }): void {
+  #checkOutgoing(size: number): void {
     if (this.#stopped) throw new Error(sourceText("error.remote.fileTransportIsStopped"));
     if (size > TEAM_PROTOCOL_V2_MAX_FILE_BYTES)
       throw new TeamFileTooLargeError(sourceText("error.remote.fileTooLarge"));
-    const activeBytes = [...this.#outgoing.values(), ...[...this.#writing].filter((stream) => stream !== own)]
-      .filter((transfer) => transfer.peerId === peerId)
-      .reduce((sum, transfer) => sum + transfer.size, 0);
-    if (activeBytes + size > TEAM_PROTOCOL_V2_MAX_FILE_SET_BYTES) {
-      // Other transfers end and free the set, so this stays a retryable host failure.
-      throw new Error(sourceText("error.remote.fileSetTooLarge"));
-    }
+  }
+
+  #heldSpoolBytes(peerId: string, except: SpoolReservation): number {
+    return [...this.#writing]
+      .filter((item) => item !== except && item.peerId === peerId)
+      .reduce((sum, item) => sum + Math.max(item.size, item.reserved), 0);
+  }
+
+  #reserveSpool(pending: SpoolReservation): boolean {
+    if (this.#heldSpoolBytes(pending.peerId, pending) + pending.reserved > SPOOL_BYTES) return false;
+    this.#spoolWaiting.delete(pending);
+    this.#writing.add(pending);
+    return true;
+  }
+
+  #checkSpool(own: SpoolReservation, size: number): void {
+    this.#checkOutgoing(size);
+    if (this.#heldSpoolBytes(own.peerId, own) + size > SPOOL_BYTES)
+      throw new Error(sourceText("error.remote.fileSetBusy"));
+  }
+
+  #noRoomError(error: RemoteWorkflowError): RemoteWorkflowError {
+    return this.#stopped
+      ? error
+      : new RemoteWorkflowError({ cause: new Error(sourceText("error.remote.fileSetBusy")) });
+  }
+
+  #reserveOutgoing(transfer: OutgoingTransfer): boolean {
+    const activeBytes = [...this.#outgoing.values()]
+      .filter((item) => item.peerId === transfer.peerId)
+      .reduce((sum, item) => sum + item.size, 0);
+    if (activeBytes + transfer.size > TEAM_PROTOCOL_V2_MAX_FILE_SET_BYTES) return false;
+    transfer.lastProgressAt = Date.now();
+    this.#outgoing.set(transferKey(transfer.peerId, transfer.transferId), transfer);
+    return true;
   }
 
   readonly #sendOutgoingEffect = Effect.fn("TeamFileTransfer.sendOutgoing")(function* (
     this: TeamWebRtcFileTransfer,
     peerId: string,
-    input: Pick<OutgoingTransfer, "name" | "mimeType" | "size" | "sha256" | "read" | "onProgress">,
+    input: Pick<OutgoingTransfer, "name" | "mimeType" | "size" | "sha256" | "read" | "onProgress" | "requestId">,
+    deadline?: number,
   ): Effect.fn.Return<string, RemoteWorkflowError> {
     const transferId = randomUUID();
     const transfer: OutgoingTransfer = {
@@ -283,33 +331,32 @@ export class TeamWebRtcFileTransfer {
       sha256: input.sha256,
       acknowledged: 0,
       acknowledgementGeneration: 0,
+      awaitingOpenReply: false,
       lastProgressAt: Date.now(),
       cancelled: null,
       onProgress: input.onProgress,
+      requestId: input.requestId,
     };
-    this.#outgoing.set(transferKey(peerId, transferId), transfer);
-    recordRestartActivity();
     return yield* Effect.gen({ self: this }, function* () {
+      yield* this.#waitUntilEffect(
+        () => this.#reserveOutgoing(transfer),
+        deadline ?? Date.now() + this.#resumeMilliseconds,
+      ).pipe(Effect.mapError((error) => this.#noRoomError(error)));
+      recordRestartActivity();
       yield* this.#sendWithResumeEffect(transfer);
       return transferId;
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           this.#outgoing.delete(transferKey(peerId, transferId));
+          this.#notifyStateChange();
         }),
       ),
     );
   });
 
-  /**
-   * Reports the bytes of the next file of `size` that `peerId` opens. The host names a file only in
-   * its answer, after the last byte, so the size ties a file to the request. Two files of one size can
-   * swap their progress; their bytes still go to the request that the answer names.
-   */
   watchIncoming(peerId: string, size: number, onProgress: (received: number, size: number) => void): IncomingFileWatch {
     const watch: IncomingWatch = { peerId, size, onProgress, transferId: null, taken: [], stopped: false };
-    // The host does not keep the order of its files. A stopped request that has no file yet must not
-    // refuse the file of this request. This watch can take that file first; `end` then removes it.
     for (const item of this.#watches)
       if (item.stopped && item.peerId === peerId && item.size === size && item.transferId === null)
         this.#watches.delete(item);
@@ -317,10 +364,8 @@ export class TeamWebRtcFileTransfer {
     return {
       end: (answered) => {
         if (watch.stopped || !this.#watches.delete(watch)) return;
-        // While another request waits for a file of this size, a file that this watch took can be its file.
         const shared = [...this.#watches].some((item) => !item.stopped && item.peerId === peerId && item.size === size);
         const others = shared ? [] : watch.taken.filter((transferId) => transferId !== answered);
-        // The file of a stopped request counts against the file set limit of the peer until it expires.
         for (const transferId of others)
           void Effect.runPromise(
             this.#owned(
@@ -335,7 +380,6 @@ export class TeamWebRtcFileTransfer {
         watch.stopped = true;
         const { transferId } = watch;
         if (transferId === null) {
-          // The host can still be writing the file to its disk. Its `file-open` comes later.
           const timer = setTimeout(() => this.#watches.delete(watch), STOPPED_WATCH_MILLISECONDS);
           timer.unref?.();
           return Effect.void;
@@ -398,14 +442,16 @@ export class TeamWebRtcFileTransfer {
       Effect.gen({ self: this }, function* () {
         return yield* this.useReceived(peerId, transferId, (file) =>
           remoteCall(() => readFile(file.path)).pipe(
-            Effect.map((bytes) => ({ bytes: new Uint8Array(bytes), name: file.name, mimeType: file.mimeType })),
+            Effect.map((bytes) => ({
+              bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+              name: file.name,
+              mimeType: file.mimeType,
+            })),
           ),
         );
       }),
     );
   }).bind(this);
-
-  /** Lends a received file to `use`, which can stream it from disk, and removes it after `use` ends. */
 
   readonly useReceived = Effect.fn("TeamFileTransfer.useReceived")(function* <T, E, R>(
     this: TeamWebRtcFileTransfer,
@@ -420,6 +466,7 @@ export class TeamWebRtcFileTransfer {
             const key = transferKey(peerId, transferId);
             this.#clearExpiration(key);
             this.#completed.delete(key);
+            this.#admitWaitingOpensLater();
             yield* remoteCall(() => rm(file.path, { force: true }));
           }),
         );
@@ -447,6 +494,7 @@ export class TeamWebRtcFileTransfer {
       waiter.reject(new Error(sourceText("error.remote.fileTransportStopped")));
     }
     this.#waiters.clear();
+    this.#waitingOpens.clear();
     this.#notifyStateChange();
     this.#bridge.off("data", this.#onData);
     this.#bridge.off("disconnected", this.#onDisconnected);
@@ -481,10 +529,6 @@ export class TeamWebRtcFileTransfer {
     data: string | ArrayBuffer,
   ): void => {
     if (channel !== "files" || !this.#connectedPeers.has(peerId) || !this.#acceptPeer(peerId)) return;
-    const transferId = fileTransferId(data);
-    // The semaphore does not keep the order of its waiters: a frame that arrives when the permit is
-    // free goes before the frames that wait. Each frame waits for the one before it, so the chunks of
-    // parallel files stay in order.
     const previous = this.#lastFrame;
     const done = Deferred.makeUnsafe<void>();
     this.#lastFrame = done;
@@ -494,7 +538,7 @@ export class TeamWebRtcFileTransfer {
           Effect.andThen(
             this.#frames.withPermit(
               this.#handleData(peerId, data).pipe(
-                Effect.catch((error) => this.#failFrame(peerId, transferId, error.cause)),
+                Effect.catch((error) => this.#failFrame(peerId, fileTransferId(data), error.cause)),
               ),
             ),
           ),
@@ -529,6 +573,11 @@ export class TeamWebRtcFileTransfer {
           );
           return;
         }
+        if (this.#waitingOpens.has(key)) {
+          this.#waitingOpens.set(key, { peerId, frame });
+          this.#scheduleExpiration(key);
+          return;
+        }
         const watch = [...this.#watches].find(
           (item) => item.peerId === peerId && item.transferId === null && item.size === frame.size,
         );
@@ -536,47 +585,23 @@ export class TeamWebRtcFileTransfer {
           this.#watches.delete(watch);
           return yield* this.#refuse(peerId, frame.transferId, new Error(sourceText("error.remote.downloadStopped")));
         }
-        const activeBytes = [...this.#incoming.values(), ...this.#completed.values()]
-          .filter((item) => item.peerId === peerId)
-          .reduce((sum, item) => sum + item.size, 0);
-        if (activeBytes + frame.size > TEAM_PROTOCOL_V2_MAX_FILE_SET_BYTES)
-          return yield* new RemoteWorkflowError({ cause: new Error(sourceText("error.remote.fileSetTooLarge")) });
-        yield* remoteCall(() => mkdir(this.#directory, { recursive: true, mode: 0o700 }));
-        const path = join(this.#directory, `${frame.transferId}.part`);
-        const file = yield* remoteCall(() => open(path, "w", 0o600));
-        recordRestartActivity();
-        this.#incoming.set(key, {
-          peerId,
-          transferId: frame.transferId,
-          name: frame.name,
-          mimeType: frame.mimeType,
-          size: frame.size,
-          sha256: frame.sha256,
-          path,
-          file,
-          received: 0,
-          lastAcknowledged: 0,
-        });
-        this.#scheduleExpiration(key);
         if (watch) {
           watch.transferId = frame.transferId;
           watch.taken.push(frame.transferId);
           watch.onProgress(0, frame.size);
         }
-        yield* this.#bridge.send(
-          peerId,
-          "files",
-          encodeTeamProtocolV2Frame({
-            version: 2,
-            type: "file-ack",
-            transferId: frame.transferId,
-            receivedThrough: 0,
-          }),
-        );
+        if (!this.#hasIncomingRoom(peerId, frame.size)) {
+          this.#waitingOpens.set(key, { peerId, frame });
+          this.#scheduleExpiration(key);
+          return;
+        }
+        yield* this.#startIncoming(peerId, frame);
       } else if (frame.type === "file-ack") {
         const outgoing = this.#outgoing.get(key);
-        if (!outgoing || frame.receivedThrough < outgoing.acknowledged || frame.receivedThrough > outgoing.size) return;
+        if (!outgoing || frame.receivedThrough > outgoing.size) return;
+        if (frame.receivedThrough < outgoing.acknowledged && !outgoing.awaitingOpenReply) return;
         if (frame.receivedThrough > outgoing.acknowledged) outgoing.lastProgressAt = Date.now();
+        outgoing.awaitingOpenReply = false;
         outgoing.acknowledged = frame.receivedThrough;
         outgoing.acknowledgementGeneration += 1;
         outgoing.onProgress?.(outgoing.acknowledged, outgoing.size);
@@ -586,7 +611,7 @@ export class TeamWebRtcFileTransfer {
         if (!transfer || transfer.received !== transfer.size)
           return yield* new RemoteWorkflowError({ cause: new Error("The WebRTC file is incomplete.") });
         yield* remoteCall(() => transfer.file.close());
-        if ((yield* sha256File(transfer.path).pipe(toRemoteWorkflowError)) !== transfer.sha256) {
+        if ((yield* sha256File(transfer.path, transfer.size).pipe(toRemoteWorkflowError)) !== transfer.sha256) {
           const error = new Error("The WebRTC file hash is invalid.");
           yield* this.#bridge
             .send(
@@ -614,8 +639,6 @@ export class TeamWebRtcFileTransfer {
         };
         this.#completed.set(key, completed);
         this.#scheduleExpiration(key);
-        // A watch can take the file of a stopped request of the same size. When its own answer does not
-        // come with this file, the watch takes the next file.
         for (const watch of this.#watches)
           if (watch.peerId === peerId && watch.transferId === frame.transferId) watch.transferId = null;
         const waiter = this.#waiters.get(key);
@@ -637,11 +660,19 @@ export class TeamWebRtcFileTransfer {
     const chunk = yield* remoteDecode(() => decodeTeamProtocolV2FileChunk(data));
     const key = transferKey(peerId, chunk.transferId);
     const transfer = this.#incoming.get(key);
-    if (!transfer || chunk.offset !== transfer.received || transfer.received + chunk.bytes.byteLength > transfer.size) {
+    const end = chunk.offset + chunk.bytes.byteLength;
+    if (!transfer || chunk.offset > transfer.received || end > transfer.size) {
       return yield* new RemoteWorkflowError({ cause: new Error("The WebRTC file offset is invalid.") });
     }
-    yield* remoteCall(() => transfer.file.write(chunk.bytes, 0, chunk.bytes.byteLength, chunk.offset));
-    transfer.received += chunk.bytes.byteLength;
+    if (end <= transfer.received) {
+      this.#scheduleExpiration(key);
+      return;
+    }
+    const skipped = transfer.received - chunk.offset;
+    yield* remoteCall(() =>
+      transfer.file.write(chunk.bytes, skipped, chunk.bytes.byteLength - skipped, transfer.received),
+    );
+    transfer.received = end;
     this.#scheduleExpiration(key);
     for (const watch of this.#watches)
       if (watch.peerId === peerId && watch.transferId === chunk.transferId)
@@ -661,12 +692,69 @@ export class TeamWebRtcFileTransfer {
     }
   });
 
+  #hasIncomingRoom(peerId: string, size: number): boolean {
+    const activeBytes = [...this.#incoming.values(), ...this.#completed.values()]
+      .filter((item) => item.peerId === peerId)
+      .reduce((sum, item) => sum + item.size, 0);
+    return activeBytes + size <= TEAM_PROTOCOL_V2_MAX_FILE_SET_BYTES;
+  }
+
+  readonly #startIncoming = Effect.fn("TeamFileTransfer.startIncoming")(function* (
+    this: TeamWebRtcFileTransfer,
+    peerId: string,
+    frame: FileOpenFrame,
+  ): Effect.fn.Return<void, RemoteWorkflowError> {
+    const key = transferKey(peerId, frame.transferId);
+    yield* remoteCall(() => mkdir(this.#directory, { recursive: true, mode: 0o700 }));
+    const path = join(this.#directory, `${frame.transferId}.part`);
+    const file = yield* remoteCall(() => open(path, "w", 0o600));
+    recordRestartActivity();
+    this.#incoming.set(key, {
+      peerId,
+      transferId: frame.transferId,
+      name: frame.name,
+      mimeType: frame.mimeType,
+      size: frame.size,
+      sha256: frame.sha256,
+      path,
+      file,
+      received: 0,
+      lastAcknowledged: 0,
+    });
+    this.#scheduleExpiration(key);
+    yield* this.#bridge.send(
+      peerId,
+      "files",
+      encodeTeamProtocolV2Frame({ version: 2, type: "file-ack", transferId: frame.transferId, receivedThrough: 0 }),
+    );
+  });
+
+  #admitWaitingOpensLater(): void {
+    if (this.#waitingOpens.size === 0 || this.#stopped) return;
+    void Effect.runPromise(this.#owned(this.#frames.withPermit(this.#admitWaitingOpens()))).catch(() => undefined);
+  }
+
+  readonly #admitWaitingOpens = Effect.fn("TeamFileTransfer.admitWaitingOpens")(function* (
+    this: TeamWebRtcFileTransfer,
+  ) {
+    for (const [key, { peerId, frame }] of this.#waitingOpens) {
+      if (this.#stopped) return;
+      if (!this.#hasIncomingRoom(peerId, frame.size)) continue;
+      this.#waitingOpens.delete(key);
+      yield* this.#startIncoming(peerId, frame).pipe(
+        Effect.catch((error) => this.#failFrame(peerId, frame.transferId, error.cause)),
+        Effect.catch(() => Effect.void),
+      );
+    }
+  });
+
   readonly #cancelEffect = Effect.fn("TeamFileTransfer.cancel")(function* (
     this: TeamWebRtcFileTransfer,
     key: string,
     error: Error,
   ): Effect.fn.Return<void, RemoteWorkflowError> {
     this.#clearExpiration(key);
+    this.#waitingOpens.delete(key);
     const transfer = this.#incoming.get(key);
     if (transfer) {
       this.#incoming.delete(key);
@@ -684,9 +772,9 @@ export class TeamWebRtcFileTransfer {
       this.#waiters.delete(key);
       waiter.reject(error);
     }
+    this.#admitWaitingOpensLater();
   });
 
-  /** Tells the host to stop sending a file, and removes what arrived of it. */
   readonly #refuse = Effect.fn("TeamFileTransfer.refuse")(function* (
     this: TeamWebRtcFileTransfer,
     peerId: string,
@@ -741,19 +829,24 @@ export class TeamWebRtcFileTransfer {
         transfer.lastProgressAt + this.#resumeMilliseconds,
       );
       const generation = transfer.acknowledgementGeneration;
+      transfer.awaitingOpenReply = true;
       const attempt = yield* Effect.gen({ self: this }, function* () {
         yield* this.#bridge.send(
           transfer.peerId,
           "files",
-          encodeTeamProtocolV2Frame({
-            version: 2,
-            type: "file-open",
-            transferId: transfer.transferId,
-            name: transfer.name,
-            size: transfer.size,
-            mimeType: transfer.mimeType,
-            sha256: transfer.sha256,
-          }),
+          encodeTeamProtocolV2Frame(
+            {
+              version: 2,
+              type: "file-open",
+              transferId: transfer.transferId,
+              name: transfer.name,
+              size: transfer.size,
+              mimeType: transfer.mimeType,
+              sha256: transfer.sha256,
+              ...(transfer.requestId === undefined ? {} : { requestId: transfer.requestId }),
+            },
+            transfer.requestId !== undefined,
+          ),
         );
         yield* this.#waitUntilEffect(
           () =>
@@ -764,16 +857,22 @@ export class TeamWebRtcFileTransfer {
         );
         if (transfer.cancelled) return yield* new RemoteWorkflowError({ cause: transfer.cancelled });
         if (!this.#connectedPeers.has(transfer.peerId)) return false;
-        for (let offset = transfer.acknowledged; offset < transfer.size; offset += FILE_CHUNK_BYTES) {
-          const bytes = yield* remoteCall(() =>
-            transfer.read(offset, Math.min(transfer.size, offset + FILE_CHUNK_BYTES) - offset),
-          );
-          const chunk = yield* remoteDecode(() =>
-            encodeTeamProtocolV2FileChunk({ transferId: transfer.transferId, offset, bytes }),
-          );
-          const transferable = new Uint8Array(chunk.byteLength);
-          transferable.set(chunk);
-          yield* this.#bridge.send(transfer.peerId, "files", transferable.buffer);
+        for (let start = transfer.acknowledged; start < transfer.size; start += FILE_PART_BYTES) {
+          const part = yield* remoteCall(() => transfer.read(start, Math.min(transfer.size - start, FILE_PART_BYTES)));
+          for (let index = 0; index < part.length; index += FILE_CHUNK_BYTES) {
+            const chunk = yield* remoteDecode(() =>
+              encodeTeamProtocolV2FileChunk({
+                transferId: transfer.transferId,
+                offset: start + index,
+                bytes: part.subarray(index, index + FILE_CHUNK_BYTES),
+              }),
+            );
+            yield* this.#bridge.send(
+              transfer.peerId,
+              "files",
+              chunk.buffer instanceof ArrayBuffer ? chunk.buffer : new Uint8Array(chunk).buffer,
+            );
+          }
         }
         yield* this.#bridge.send(
           transfer.peerId,
@@ -872,6 +971,7 @@ export class TeamWebRtcFileTransfer {
     key: string,
   ): Effect.fn.Return<void, RemoteWorkflowError> {
     const error = new Error(sourceText("error.remote.fileResumeExpired"));
+    this.#waitingOpens.delete(key);
     const transfer = this.#incoming.get(key);
     if (transfer) {
       this.#incoming.delete(key);
@@ -889,6 +989,7 @@ export class TeamWebRtcFileTransfer {
       this.#waiters.delete(key);
       waiter.reject(error);
     }
+    this.#admitWaitingOpensLater();
   });
 }
 

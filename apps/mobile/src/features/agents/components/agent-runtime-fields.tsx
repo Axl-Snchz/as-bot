@@ -1,4 +1,5 @@
 import {
+  type AgentModelOption,
   type AgentProviderId,
   type AgentReasoningEffort,
   agentProviderName,
@@ -12,11 +13,19 @@ import { CLAUDE_API_KEY_ACCOUNT_ID } from "@openbot/contracts/team-protocol/clau
 import type { MobileTextKey } from "@openbot/i18n/mobile";
 import { planLimitWindowKind, spentUsageWindow } from "@openbot/team-client/plan-limits";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Typography } from "heroui-native";
+import { type Href, router } from "expo-router";
+import { Typography } from "heroui-native";
 import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { useUniwind } from "uniwind";
-import { AgentFastModeField, type AgentHostFieldsProps } from "@/features/agents/components/agent-host-fields";
+import { type AgentHostFieldsProps, AgentSpeedField } from "@/features/agents/components/agent-host-fields";
+import {
+  type CustomEndpointIds,
+  customEndpointIds,
+  isCustomEndpointModel,
+  useAgentModelPicker,
+  withAccountModels,
+} from "@/features/agents/model/agent-model-picker";
 import { useQueryScope } from "@/features/auth/context/mobile-session-context";
 import {
   PLAN_LIMIT_RESET_FORMAT,
@@ -24,6 +33,7 @@ import {
   planLimitWindowLabel,
   usePlanLimits,
 } from "@/features/servers/model/plan-limits";
+import { useProviderAdmin, useServerCustomProviders } from "@/features/servers/model/use-server-providers";
 import { SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { SettingsPicker } from "@/features/settings/components/settings-controls";
 import {
@@ -32,6 +42,7 @@ import {
   useMobileWorkspaceSelector,
 } from "@/features/workspace/context/mobile-workspace-context";
 import { queryKeys } from "@/features/workspace/model/query-keys";
+import { RetryLine } from "@/shared/components/states/state-views";
 import { useText } from "@/shared/lib/text";
 
 const EFFORT_LABELS = {
@@ -43,54 +54,64 @@ const EFFORT_LABELS = {
   xhigh: "mobile.agent.runtime.effort.xhigh",
   max: "mobile.agent.runtime.effort.max",
   ultra: "mobile.agent.runtime.effort.ultra",
+  persistent: "mobile.agent.runtime.effort.persistent",
 } as const satisfies Record<AgentReasoningEffort, MobileTextKey>;
 
-/**
- * A menu picker is as wide as the label it shows, and the row puts that label beside its title on
- * one line. A model name has no length the host promises to respect -- OpenCode states the vendor,
- * the model and the price tier in one string -- so an untruncated name pushed "Model" until it
- * wrapped mid-word. The cap is on the selected label only, which the row shows. The menu shows the
- * other names in full, so the user can tell them apart. The id that gets saved is untouched.
- * Android keeps the full name: its picker cuts the row label to one line, and its menu wraps long
- * names, so a cap only removes the part of a name that tells two models apart.
- */
+const CUSTOM_PROVIDER_CHOICE = "custom-endpoint";
+
 const MAX_PICKER_LABEL = 28;
-function pickerLabel(text: string, selected: boolean): string {
-  if (Platform.OS === "android" || !selected) return text;
+function shortLabel(text: string): string {
   const characters = Array.from(text);
   return characters.length > MAX_PICKER_LABEL ? `${characters.slice(0, MAX_PICKER_LABEL).join("").trimEnd()}…` : text;
 }
+function pickerLabel(text: string, selected: boolean): string {
+  return Platform.OS === "android" || !selected ? text : shortLabel(text);
+}
 
-/**
- * The accounts of the host's providers, and the agents on an account after the first. Null for a
- * member, for a host without `provider-accounts-v1`, and until the host answers.
- */
 export function useProviderAccounts(agent: MobileAgent, enabled: boolean) {
   const workspace = useMobileWorkspaceActions();
   const queryScope = useQueryScope();
   const canManage = useMobileWorkspaceSelector((current) => current.canManageProviderAccounts(agent.serverId));
-  // Under "agent-info", so the host's agent events refresh it with the other agent records.
   const queryKey = queryKeys.agentProviderAccounts(queryScope, agent.serverId, agent.id);
   const accounts = useQuery({
     queryKey,
     queryFn: () => workspace.loadProviderAccounts(agent.serverId),
     enabled: enabled && canManage,
     retry: false,
-    // Another device can change the accounts at any time, so a reopened page reads the host again.
     staleTime: 0,
   });
   return { queryKey, accounts: canManage ? (accounts.data ?? null) : null };
 }
 
-/** The name of an account, as on desktop: the user's name for it, its email, "API key", or its place in the list. */
+function useCustomEndpointIds(serverId: string, enabled: boolean): CustomEndpointIds {
+  const { admin } = useProviderAdmin(serverId);
+  const { list } = useServerCustomProviders(serverId, enabled ? admin : null);
+  return customEndpointIds(list.data);
+}
+
 export function useProviderAccountName() {
   const { t } = useText();
-  return (account: ProviderAccountStatus, index: number) =>
+  return (account: ProviderAccountStatus, index: number, accounts: readonly ProviderAccountStatus[]) =>
     account.label ||
-    account.email ||
-    (account.id === CLAUDE_API_KEY_ACCOUNT_ID
-      ? t("mobile.agent.runtime.accountApiKey")
-      : t("mobile.agent.runtime.accountNumbered", { number: index + 1 }));
+    (accounts.some((other) => other !== account && sameEmail(other, account)) ? null : account.email) ||
+    (usesKey(account) ? keyAccountName(account, accounts) : null) ||
+    t("mobile.agent.runtime.accountNumbered", { number: index + 1 });
+
+  function keyAccountName(account: ProviderAccountStatus, accounts: readonly ProviderAccountStatus[]) {
+    const keyAccounts = accounts.filter(usesKey);
+    return keyAccounts.length > 1
+      ? t("mobile.agent.runtime.accountApiKeyNumbered", { number: keyAccounts.indexOf(account) + 1 })
+      : t("mobile.agent.runtime.accountApiKey");
+  }
+}
+
+function usesKey(account: ProviderAccountStatus): boolean {
+  return Boolean(account.usesApiKey) || account.id === CLAUDE_API_KEY_ACCOUNT_ID;
+}
+
+function sameEmail(first: ProviderAccountStatus, second: ProviderAccountStatus): boolean {
+  const email = first.email?.trim().toLowerCase();
+  return Boolean(email) && email === second.email?.trim().toLowerCase();
 }
 
 export function AgentRuntimeFields({
@@ -105,31 +126,30 @@ export function AgentRuntimeFields({
   title,
   accounts = [],
   accountId = "",
+  poolModels = [],
   onChange,
   onAccountChange,
   fastMode,
+  modelPickerRoute,
+  workspaceOnly = false,
 }: {
   serverId: string;
+  modelPickerRoute: Href;
   available: boolean;
   saving: boolean;
   provider?: AgentProviderId;
-  /** The provider when this build does not know it. The choice shows it and stays disabled. */
   foreignProvider?: ForeignProviderId | undefined;
   model?: string;
   reasoningEffort?: AgentReasoningEffort;
-  /**
-   * A new agent: the provider list starts with the host's default, which sends no pair, so the host
-   * keeps its saved provider choice. The model rows show after the user picks a provider.
-   */
   hostDefault?: boolean;
   title?: string;
-  /** The accounts of the provider. The choice shows only when there are two or more. */
   accounts?: readonly ProviderAccountStatus[];
   accountId?: string;
+  poolModels?: readonly AgentModelOption[];
   onChange: (value: Pick<UpdateAgentInput, "provider" | "model" | "reasoningEffort">) => void;
   onAccountChange?: (accountId: string) => void;
-  /** An existing agent. Its Fast mode switch shows when the chosen model has a fast tier. */
   fastMode?: AgentHostFieldsProps;
+  workspaceOnly?: boolean;
 }) {
   const { t } = useText();
   const accountName = useProviderAccountName();
@@ -142,18 +162,43 @@ export function AgentRuntimeFields({
     enabled: available,
     retry: false,
   });
-  const options = models.data?.filter((option) => option.provider === provider) ?? [];
+  const customIds = useCustomEndpointIds(serverId, available);
+  const isCustom = (option: Pick<AgentModelOption, "provider" | "id">) => isCustomEndpointModel(option, customIds);
+  const customSelected = provider !== undefined && model !== undefined && isCustom({ provider, id: model });
+  const providerChoices = Array.from(
+    new Set(models.data?.filter((option) => !isCustom(option)).map((option) => option.provider)),
+  );
+  const hasCustomChoice =
+    customSelected || Boolean(models.data?.some((option) => option.listing !== "kept" && isCustom(option)));
+  const ownModels = accounts.find((account) => account.id === accountId)?.models ?? [];
+  const accountModels = poolModels.length ? [...ownModels, ...poolModels] : ownModels;
+  const options = withAccountModels(models.data?.filter((option) => option.provider === provider) ?? [], accountModels);
   const selected = options.find((option) => option.id === model);
   const enabled = available && !saving && options.length > 0;
   const showsModel = foreignProvider === undefined && (!hostDefault || provider !== undefined);
   const spentLimit = useSpentLimitText(serverId, showsModel ? provider : undefined, accountId, model);
+  const workspaceOnlyNote =
+    workspaceOnly && options.some((option) => option.workspaceOnlyUnavailable)
+      ? t("mobile.agent.runtime.workspaceOnlyUnavailable")
+      : undefined;
+  const openModelPicker = useAgentModelPicker((state) => state.open);
+  const chooseModel = (next: AgentModelOption) => {
+    onChange({
+      ...(next.provider === provider ? {} : { provider: next.provider }),
+      model: next.id,
+      reasoningEffort:
+        reasoningEffort && next.supportedReasoningEfforts.includes(reasoningEffort)
+          ? reasoningEffort
+          : next.defaultReasoningEffort,
+    });
+  };
   return (
     <>
-      <SettingsSection title={title} footer={spentLimit}>
+      <SettingsSection title={title} footer={[workspaceOnlyNote, spentLimit].filter(Boolean).join(" ") || undefined}>
         <SettingsRow
           trailing={
             <SettingsPicker<string>
-              value={provider ?? ""}
+              value={customSelected ? CUSTOM_PROVIDER_CHOICE : (provider ?? "")}
               options={
                 foreignProvider !== undefined
                   ? [
@@ -164,7 +209,7 @@ export function AgentRuntimeFields({
                     ]
                   : [
                       ...(hostDefault ? [{ value: "", label: t("mobile.agent.runtime.hostDefault") }] : []),
-                      ...(!models.data?.some((option) => option.provider === provider) && showsModel
+                      ...(!customSelected && !providerChoices.some((value) => value === provider) && showsModel
                         ? [
                             {
                               value: provider ?? "",
@@ -172,10 +217,10 @@ export function AgentRuntimeFields({
                             },
                           ]
                         : []),
-                      ...Array.from(new Set(models.data?.map((option) => option.provider))).map((value) => ({
-                        value,
-                        label: agentProviderName(value),
-                      })),
+                      ...providerChoices.map((value) => ({ value, label: agentProviderName(value) })),
+                      ...(hasCustomChoice
+                        ? [{ value: CUSTOM_PROVIDER_CHOICE, label: t("mobile.agent.runtime.customProvider") }]
+                        : []),
                     ]
               }
               enabled={foreignProvider === undefined && available && !saving && Boolean(models.data?.length)}
@@ -186,9 +231,19 @@ export function AgentRuntimeFields({
                   onChange({ provider: undefined, model: undefined, reasoningEffort: undefined });
                   return;
                 }
-                const next = models.data?.find((option) => option.provider === value);
+                const next = models.data?.find(
+                  (option) =>
+                    option.listing !== "kept" &&
+                    (value === CUSTOM_PROVIDER_CHOICE
+                      ? isCustom(option)
+                      : option.provider === value && !isCustom(option)),
+                );
                 if (next)
-                  onChange({ provider: next.provider, model: next.id, reasoningEffort: next.defaultReasoningEffort });
+                  onChange({
+                    ...(next.provider === provider ? {} : { provider: next.provider }),
+                    model: next.id,
+                    reasoningEffort: next.defaultReasoningEffort,
+                  });
               }}
             />
           }
@@ -206,7 +261,7 @@ export function AgentRuntimeFields({
                     : []),
                   ...accounts.map((account, index) => ({
                     value: account.id,
-                    label: pickerLabel(accountName(account, index), account.id === accountId),
+                    label: pickerLabel(accountName(account, index, accounts), account.id === accountId),
                   })),
                 ]}
                 enabled={available && !saving}
@@ -221,39 +276,20 @@ export function AgentRuntimeFields({
         ) : null}
         {showsModel ? (
           <SettingsRow
-            trailing={
-              <SettingsPicker<string>
-                value={model ?? ""}
-                options={[
-                  ...(!selected
-                    ? [
-                        {
-                          value: model ?? "",
-                          label: model ? pickerLabel(model, true) : t("mobile.agent.runtime.unavailable"),
-                        },
-                      ]
-                    : []),
-                  ...options.map((option) => ({
-                    value: option.id,
-                    label: pickerLabel(option.name, option.id === model),
-                  })),
-                ]}
-                enabled={enabled}
-                dark={theme === "dark"}
-                label={t("mobile.agent.runtime.model")}
-                onChange={(id) => {
-                  const next = options.find((option) => option.id === id);
-                  if (!next) return;
-                  onChange({
-                    model: next.id,
-                    reasoningEffort:
-                      reasoningEffort && next.supportedReasoningEfforts.includes(reasoningEffort)
-                        ? reasoningEffort
-                        : next.defaultReasoningEffort,
-                  });
-                }}
-              />
-            }
+            disabled={!enabled}
+            value={shortLabel(selected?.name ?? model ?? t("mobile.agent.runtime.unavailable"))}
+            onPress={() => {
+              if (!provider) return;
+              openModelPicker({
+                serverId,
+                provider,
+                model,
+                accountModels: customSelected ? [] : accountModels,
+                shows: customSelected ? isCustom : (option) => option.provider === provider && !isCustom(option),
+                choose: chooseModel,
+              });
+              router.push(modelPickerRoute);
+            }}
           >
             <Typography.Paragraph>{t("mobile.agent.runtime.model")}</Typography.Paragraph>
           </SettingsRow>
@@ -291,11 +327,13 @@ export function AgentRuntimeFields({
           </SettingsRow>
         ) : null}
       </SettingsSection>
-      {fastMode && showsModel && selected?.fastServiceTier ? <AgentFastModeField {...fastMode} /> : null}
+      {fastMode && showsModel && selected?.fastServiceTier ? <AgentSpeedField {...fastMode} model={selected} /> : null}
       {models.isError ? (
-        <Button variant="ghost" onPress={() => void models.refetch()}>
-          <Button.Label>{t("mobile.agent.runtime.retryModels")}</Button.Label>
-        </Button>
+        <RetryLine
+          message={t("mobile.agent.runtime.modelsFailed")}
+          retrying={models.isFetching}
+          onRetry={() => void models.refetch()}
+        />
       ) : available && models.isPending ? (
         <Typography.Paragraph>{t("mobile.agent.runtime.loadingModels")}</Typography.Paragraph>
       ) : available && showsModel && !options.length ? (
@@ -305,15 +343,8 @@ export function AgentRuntimeFields({
   );
 }
 
-/** The longest delay that `setTimeout` keeps. A longer one runs at once. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
-/**
- * The spent plan window that stops the chosen model, as the desktop model picker and composer show it:
- * the window and its reset time. It uses the reading of the Usage screen and asks the host for nothing
- * new. A window that ended gives the quota back, and its reading stays as it was until the next
- * reading, so the clock moves at the reset.
- */
 function useSpentLimitText(
   serverId: string,
   provider: AgentProviderId | undefined,
@@ -326,7 +357,7 @@ function useSpentLimitText(
   const spent = provider
     ? spentUsageWindow(usage?.limits, provider, accountId || DEFAULT_PROVIDER_ACCOUNT_ID, model, now)
     : null;
-  const spentWindow = spent?.covers ? spent.window : null;
+  const spentWindow = spent?.covers && !spent.onCredits ? spent.window : null;
   const resetsAt = spentWindow?.resetsAt ?? null;
   useEffect(() => {
     if (resetsAt === null) return;

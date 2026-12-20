@@ -1,7 +1,6 @@
 import { defineMessages } from "../../message";
 
 export const messages = defineMessages("onboarding", {
-  // The saved setup could not be read. Retry, or set up again with no saved state.
   "onboarding.readFailed.title": "OpenBot could not read your setup.",
   "onboarding.readFailed.description":
     "Your local data did not change. Try again. If the problem continues, set up OpenBot again.",
@@ -37,6 +36,13 @@ export const messages = defineMessages("onboarding", {
   "onboarding.setup.chooseProvider": "Choose a provider",
   "onboarding.setup.providerList": "{providers}, or {last}",
   "onboarding.setup.providerSeparator": ", ",
+  "onboarding.provider.freeName": "OpenBot Free",
+  "onboarding.provider.chatGPTPlan": "ChatGPT Plus or Pro plan",
+  "onboarding.provider.claudePlan": "Claude Pro or Max plan",
+  "onboarding.provider.installing": "Installing…",
+  "onboarding.provider.waiting": "Waiting for sign-in",
+  "onboarding.provider.useCode": "Use code",
+  "onboarding.provider.rowAction": "{action} — {name}",
   "onboarding.provider.freeModels": "Free models, no account needed",
   "onboarding.provider.googlePlan": "Google AI Pro or Ultra plan",
   "onboarding.provider.cursorPlan": "Cursor plan or API key",
@@ -84,6 +90,14 @@ export const messages = defineMessages("onboarding", {
   "onboarding.choice.subscription": "Use my AI subscription",
   "onboarding.choice.subscriptionDetail": "ChatGPT, Claude, or Grok",
   "onboarding.choice.startFreeInstead": "Use free models instead",
+  "onboarding.existing.title": "Welcome back.",
+  "onboarding.existing.description": "Your account already has OpenBot. Open a server to continue here.",
+  "onboarding.existing.open": "Open {name}",
+  "onboarding.existing.openDetail": "Opens its agents and chats here.",
+  "onboarding.existing.offlineDetail": "Offline now. It opens when it is on.",
+  "onboarding.existing.startNew": "Start new on this computer",
+  "onboarding.existing.startNewDetail": "Make a new team here. Your servers keep their agents and chats.",
+  "onboarding.existing.openFailed": "OpenBot could not open {name}.",
   "onboarding.consent.notice": "By continuing, you accept the {terms} and acknowledge the {privacy}.",
   "onboarding.consent.analyticsTitle": "Help make OpenBot better",
   "onboarding.consent.analyticsDetail": "Share usage with your account. Never chats or files.",
@@ -100,10 +114,10 @@ export const messages = defineMessages("onboarding", {
   "onboarding.action.connect": "Connect",
   "onboarding.action.open": "Open OpenBot",
   "onboarding.action.next": "Next",
-  "onboarding.server.title": "Set up {server}",
+  "onboarding.server.title": "Welcome to {server}",
   "onboarding.server.description":
     "OpenBot does not include an AI subscription. Connect your own provider to this server before you make an agent.",
   "onboarding.server.label": "Choose the AI provider of this server",
-  "onboarding.server.hint": "The sign-in stays on the server. You can change the provider of each agent later.",
+  "onboarding.server.hint": "The sign-in stays on this server.",
   "onboarding.server.continue": "Continue",
 });

@@ -33,7 +33,7 @@ All text uses Inter, the desktop and web font, with the system font as fallback.
 | Search integrated with navigation | `Stack.SearchBar` and native toolbar search slots | Do not place a HeroUI input inside a handmade navigation bar. The home search field and the Marketplace field are the documented exceptions; see [Home search](#home-search) and [Marketplace search](#marketplace-search). |
 | Header and bottom toolbar actions or menus | `Stack.Toolbar` native items | Let the platform render placement, materials, menus, and interaction behavior. |
 | Route-level modals and form sheets | Expo Router native presentations | Prefer native modal or form-sheet presentation over a custom full-screen overlay. |
-| Native pickers, switches, sliders, menus, and grouped system forms | `@expo/ui` | Use when the interaction should look and behave like a platform control. Keep every `@expo/ui` tree inside `Host`. Import `MenuView` from `@/shared/components/menu-view`, not `@expo/ui/community/menu`. iOS keeps the native menu. Android draws the HeroUI `Menu`, because the Material menu takes the device palette and shape, and shows a Lucide icon for each SF Symbol `image` that the component maps. Add the mapping when you use a new symbol. |
+| Native pickers, switches, sliders, menus, and grouped system forms | `@expo/ui` | Use when the interaction should look and behave like a platform control. Keep every `@expo/ui` tree inside `Host`. Import `MenuView` from `@/shared/components/menu-view`. iOS keeps the native menu. Android draws the HeroUI `Menu` to keep the app palette and shape. It shows an OpenBot icon for each mapped SF Symbol `image`. Add the mapping when you use a new symbol. |
 | Large or unbounded data lists | React Native `FlatList` or an approved virtualized list. The chat uses Legend List (`@legendapp/list`) | Do not use a non-virtualized component for feeds or large search results. |
 | Custom in-content glass surface | `expo-glass-effect` | Use sparingly, only when glass is part of the product content rather than navigation chrome. Provide non-glass and reduced-transparency behavior. |
 
@@ -48,7 +48,7 @@ Native ownership takes priority over HeroUI for navigation chrome. HeroUI owners
 (on iOS; Android draws the bar header blur of the big header, and the solid Material bar before Android 12). Android pads the list by the header height, because it has no content inset.
 - Avoid forcing opaque colors or bespoke backgrounds onto native chrome unless the product requirement explicitly calls for it. Let the operating system adapt materials to the platform version, appearance, accessibility settings, and scroll state.
 - Treat older iOS versions and Android as first-class fallbacks. The interface must remain complete and readable when Liquid Glass is unavailable or reduced transparency is enabled.
-- Use platform-native icons in native navigation (`sf` on iOS and the corresponding Material icon on Android). Use the existing application icon convention for HeroUI content.
+- Use platform-native icons in native navigation (`sf` on iOS and the corresponding Material icon on Android). For HeroUI content, import OpenBot icons from `@/shared/ui/icons`.
 
 ### Big headers
 
@@ -63,13 +63,12 @@ large title does not work under the custom scroll edge effect on iOS 27, and And
   4 pt up, in 200 ms when the text of the big title reaches the bottom of the bar.
 - Android uses Material 3, not an iOS copy: a 28 dp bold title (a medium top app bar), the bar header
   blur described below (the surface solid under the bar and a 32 dp fade below it before Android 12),
-  a 22 dp regular small title on the 72 dp line, and 48 dp icon buttons with a round ripple: a 40 dp glass circle on full screens, the plain icon in sheets.
-- Android has no Liquid Glass. The search field and the bar buttons use `useChromeGlass()`: the solid glass of the design (`--openbot-bg-chrome-glass`, 94-96%
-  opaque), a hairline edge, a soft shadow and the top light of `ChromeGlassSheen`. The home search
-  field has a real blur on Android 12 and later: the home content is in a `BlurTargetView`, and the
-  field draws a `BlurView` of it (radius 24) under the lighter `--openbot-bg-chrome-blur` fill. While
-  the results are open, the field shows the solid glass over the blur, because the results are not in
-  the target. iOS without Liquid Glass keeps the solid capsule.
+  a 22 dp regular small title on the 72 dp line, and 48 dp icon buttons with a round ripple: a 40 dp filled circle on full screens, the plain icon in sheets.
+- Android has no Liquid Glass. The search fields and the bar buttons are plain: the opaque HeroUI
+  `default` fill (`--openbot-bg-control`) of the chat composer and its buttons, with no edge, shadow,
+  sheen or blur. `GlassCapsule` and `useChromeGlass()` give them that fill. iOS without Liquid Glass
+  keeps the solid `default` capsule with a soft shadow for the search fields, and the solid glass of
+  the design (`--openbot-bg-chrome-glass`) for the bar buttons.
 - Android 12 and later blur the content under the bar with `AndroidHeaderBlur`
   (`src/shared/components/android-header-blur.tsx`): the scroll content is in an `AndroidBlurTarget`
   on the surface color. The bar draws the usual Expo progressive blur: a `BlurView` of the target
@@ -92,6 +91,50 @@ takes focus, the results come in over the list (220 ms, opacity and 8 pt up; opa
 reduced motion), a close button comes in beside the field, and the drawer pan stops. Close, Android
 Back, or a result closes them in 160 ms. With no query the results show shortcuts and the agents of
 the server; a query shows the same sections as before, with `BlurSwap` between states.
+
+### Home chat rows
+
+Agent and channel rows on Home use `ChatRowHeading` (`features/agents/components/chat-row.tsx`):
+
+- The avatar is 60 pt (`CHAT_ROW_AVATAR_SIZE`) and a row is at least 68 pt high. A row has two lines: the name (17.5 pt semibold) and
+  the title (15.5 pt, muted) on the first line, the last message (15.5 pt) on the second.
+- The title gets the room that the name does not use. When less than 64 pt (scaled with the text
+  size) is left, the title goes to a hidden second line, so the name never gets shorter for it.
+- A pinned avatar is 70 pt (`PINNED_AVATAR_SIZE`) with the name below it and no title.
+- A section title has 30 pt above it and none below it, so it stays with its own rows. The first
+  section title has no space above it.
+- The unread badge does not grow above the size of a 54 pt avatar. Its edge is 1 pt inside the
+  avatar edge, and the gap ring around it is 3 pt.
+- On a pinned avatar, the ring around a badge or the unread dot is a hole cut out of the avatar
+  (`AvatarCutout`), so the backdrop shows through it. A row paints the ring with the row color,
+  because a row is opaque.
+- Home shows no server name. The drawer shows the servers.
+
+### Threads
+
+The Threads screen (`features/servers/screens/server-tasks-screen.tsx`) groups the open threads by
+agent. Each heading shows a small agent picture, the agent name and a chevron. The picture uses
+the same badges as Home for work, unread replies and requests that need the user. The agent
+that needs the user, works or has new replies comes first. Under the heading are its 3 most important
+threads (needs the user, working, new replies, failed, waiting, then the newest), and "more" opens the
+threads of that agent.
+
+- Agent names use 14 pt semibold in the secondary text color. A screen reader announces the
+  total thread count. The "more" link shows how many threads remain.
+- A thin line separates agent groups. Each group has 12 pt of space on each side of the line.
+  Thread rows and the "more" link start at the 20 pt page margin. Grouped titles use 16 pt
+  primary text, regular for read threads and semibold for unread threads. Times use 13 pt
+  regular with tabular digits. The single-agent list keeps its dividers between threads.
+- The first line shows the title and time. The second line shows the status. A request for
+  user input uses the warning color and the same text as Home. It comes from the attention
+  queue or a live thread wait. Progress uses the thinking shine. New replies use the accent
+  color and errors use the danger color. Queued threads show the reason for the wait.
+  A completed, read thread shows “Done” in muted text. The “more” link also uses muted text.
+- A title that the model still names shows the thinking shine. The new title fades in.
+- The threads of one agent show its picture beside the big title. Neither screen shows the server name.
+- The rows move with `LinearTransition` on the UI thread.
+- The + of all threads opens the agent search sheet (`new-task`); an agent opens its draft thread, the
+  same page as "New thread" in the agent chat. The + of one agent opens that draft thread directly.
 
 ### Marketplace search
 
@@ -119,17 +162,21 @@ sign-in opens its connect page; each page has its own `SheetSaveAction`. The arr
 (a skill keeps its `@[name](skill:id)` marker) in an agent's message field and the chat replaces the
 sheet, as Agent info > Skills does for a new skill. Several agents that can use it are a native menu.
 
-## Wide windows and iPhone Duo
+## Wide windows and foldables
 
-The app supports iPad and iPhone Duo. Apple and Expo ask for one design that widens, not a design
-for each device or pose: a folded iPhone Duo is a compact window, and an open one is a wide window.
+The app supports iPad, Android tablets, iPhone Duo and Android foldables. Apple, Google and Expo ask
+for one design that widens, not a design for each device or pose: a folded iPhone Duo or Android
+foldable is a compact window, and an open one is a wide window. An Android tablet gets the same
+layout as an iPad.
 
 - `AdaptiveSplit` (`src/shared/components/adaptive-split.tsx`) decides the layout from the window.
-  A window 700 pt or wider (iPad in both orientations, the open iPhone Duo, an open Android foldable)
-  shows the chat list as a pane beside the stack. Narrower windows (phones, the folded iPhone Duo, a
+  A window 700 pt or wider (iPad and Android tablet in both orientations, the open iPhone Duo, an
+  open Android foldable) shows the chat list as a pane beside the stack. Narrower windows (phones, the folded iPhone Duo, a
   half of Split View) show the stack alone, as before.
 - A vertical fold, from `react-native-reserved-regions`, ends the pane, so neither column lies across
-  it. Without a fold the pane takes about a third of the window, from 320 to 400 pt.
+  it. Without a fold the pane takes about a third of the window, from 320 to 400 pt. An Android
+  foldable reports its fold only when it separates the display (book posture, half open); flat open,
+  it is one wide window. A horizontal fold (tabletop posture) does not change the layout.
 - The pane has two modes, kept across starts (`split-pane-preference.ts`): the full list, or a rail
   of avatars (`ChatListRail`, 76 pt and the side inset). Only a drag on the divider changes it, with
   no button: it resizes the list (320 pt to 520 pt, and the detail keeps 380 pt), and a drag or
@@ -147,6 +194,22 @@ for each device or pose: a folded iPhone Duo is a compact window, and an open on
   up with the composer beside them. The phone keeps the large field. Use the hook for a new one.
 - The stack stays mounted when the layout changes. A chat that is open when the device folds stays
   open, with its state. Home then shows the list again under it.
+- When the device folds or unfolds, a chat keeps the message at the top of the screen in its place,
+  or stays at the latest message (`useFoldScrollAnchor`). On iPhone a change of the window width is a
+  fold. On Android a fold changes the display size, so a split-screen resize or a rotation, which
+  change only the window, do not move the chat.
+- On Android the window gets its new size some frames before the JavaScript layout. Until then the
+  row keeps the detail at the end edge: a split detail stays at least 380 pt wide (the pane moves off
+  the start edge), and a stack alone keeps its old width. So a fold does not press the chat into a
+  narrow column, and an unfold does not lay out the chat at the full width before the pane comes. The
+  pane keeps its last width while the window is compact, so it comes back at that width. On every
+  platform, the pane content skips its entering animations when the pane mounts, so the list comes in
+  one step.
+- A workspace page (Schedule, Threads, Workflows, Marketplace, Usage, Library, Control computer, the
+  agent browser and their pages, `WORKSPACE_PAGES` in `src/app/(app)/_layout.tsx`) shows the pane as the rail while it
+  is the top page under the sheets, and the list comes back with a chat or home. This does not change
+  the saved mode, and a drag opens the list again until the next workspace page. Beside the pane,
+  chats and workspace pages open with a fade, not a push.
 - On a wide window, `connected` shows the empty detail, the pane draws its own bar (the native bar
   belongs to the stack), a chat opens in place of the chat before it, and a chat beside the pane has
   no Back and no edge swipe (`useSplitDetailRoot`).
@@ -158,6 +221,11 @@ for each device or pose: a folded iPhone Duo is a compact window, and an open on
   scroll view with `contentInsetAdjustmentBehavior="always"` (a margin on the scroll view), because
   iOS would also inset its content by them.
 - Native headers, toolbars and sheets place themselves, rail included. Do not move them by hand.
+- The safe area does not include the window controls of iPadOS windowed mode. A bar that a column
+  draws itself goes in `CornerSafeArea` (`src/shared/components/corner-safe-area.tsx`), which
+  measures the corner-adapted insets at the bar on iPad: `horizontal` moves a wide bar to the right
+  of the controls, and `vertical` moves the narrow rail button below them. iPhone and Android keep
+  the regular insets.
 - While iOS shows the vertical bar (`useVerticalBarShown`), it moves native bar buttons (Back, icon
   buttons, menus) into it; custom views (`Stack.Toolbar.View`) stay at the top. A JS header cannot
   move, so `ChatHeader` then shows the native bar with its Back, browser and actions as toolbar items
@@ -166,8 +234,13 @@ for each device or pose: a folded iPhone Duo is a compact window, and an open on
   stack reports. The bars start at `useBarTop()` (at least 20 pt from the top edge), and the
   large-title screens pad their content themselves (`scroll.ownsInset`, as on Android), so the
   caption stays below the scroll edge effect. Without the vertical bar nothing changes.
-- Check folded, open, partially open, Split View and rotation on iPhone Duo, iPad in both
-  orientations, and a standard iPhone, which must not change.
+- Phones stay in portrait. A display with a smallest width of 600 dp or more rotates: the iPad by its
+  Info.plist, an Android tablet or an open foldable by `plugins/with-android-large-screen-rotation.js`.
+  The plugin removes the portrait lock of `MainActivity` and locks portrait again while the display
+  (not the window) is narrower than 600 dp, also after a fold or unfold.
+- Check folded, open, partially open, Split View and rotation on iPhone Duo, iPad, an Android
+  foldable and an Android tablet in both orientations, and a standard iPhone and Android phone,
+  which must not change.
 
 ## Sheets
 
@@ -291,8 +364,9 @@ Use `src/shared/components/sheet-scroll-view.tsx` as the root scroll container. 
 
 ### Palette, groups and text
 
-On iOS, sheet edges use `ProgressiveSheetBlur`: six weak native blur layers with separate,
-overlapping smooth masks. Each mask becomes transparent before the physical view edge.
+On iOS, sheet edges use `ProgressiveSheetBlur`: three native blur layers (two on an edge shorter
+than 40 pt) with separate, overlapping smooth masks. Each layer blurs the content again on each
+scroll frame, so do not add layers. Each mask becomes transparent before the physical view edge.
 The material follows the system theme. In dark mode a masked `bg-sheet` layer at 70% opacity
 covers it, because the dark material is lighter than the dark sheet. Render it
 following the scrolling content so the native blur samples that content. The masks are static;
@@ -390,6 +464,50 @@ respective media or identity roles. Do not replace these with foreground/backgro
 - Favor composition and shared variants over copying styled JSX between screens.
 - Keep status and instructional copy evidence-based. Do not introduce badges, alerts, or lifecycle requirements that cannot be derived from the actual session, connectivity, or persistence implementation.
 
+### Appearance settings
+
+Settings › Appearance is a Studio: a live preview of a chat (`AppearancePreview`), then four tabs
+(`UsageSegments`): Theme (theme, text size, app icon), Colors (message color, bubble style, chat
+background), Backdrop (scene, strength, See-through bubbles) and Chat (reply details, routine
+collapse, full visuals). Each tab holds the sections of one topic, so the page stays short. The
+preview follows every setting, the text size too, so add a new appearance setting to a tab and to
+the preview when it changes how a chat looks. The preview and the tabs scroll with the page: a
+sticky header would stick under the native bar.
+
+### Backdrop
+
+The backdrop of Settings › Appearance (`features/settings/model/chat-backdrop.ts`) is the desktop
+window backdrop in the Ambient look: a quiet layer, not a wallpaper.
+
+- The built-in scenes come from `@openbot/brand/chat-backdrop-scenes`, the same painters as the
+  desktop. `ChatBackdropSceneView` draws them with Skia in 6 pt cells at about 15 frames each second.
+  A scene stops on a hidden screen (also under a sheet), in the background and with reduced motion.
+  A stop keeps the frame that shows, and the scene goes on from that time; a new screen goes on from
+  the last time too, so the scene never starts again.
+- `ChatBackdropLayer` draws the choice, then the base color of the scene over it by the Calm–Vivid
+  strength: most where the messages are in a chat. The base color replaces the chat background
+  color, as on the desktop, and Settings disables that color while a backdrop shows.
+- With a backdrop, Home shows the backdrop behind the big header and the pinned agents, and the
+  list is a card with a 28 pt rounded top and no shadow (`home-backdrop-card.tsx`). The backdrop is a
+  fixed layer under the clear list (`HomeBackdropBand`, down to the top of the card at rest), so the
+  scroll moves nothing in it. The title, the pinned agents and the card scroll together, with no
+  parallax: a layer that moves back by the scroll each frame jumps when React renders during the
+  scroll, such as when rows mount. Each row of the card is opaque. With no backdrop, Home keeps its
+  plain list. On Android the bar has no blur or solid surface over the backdrop at rest: it comes in with
+  the scroll while the big title fades out under the bar (`androidSurfaceWithTitle` of
+  `LargeTitleBar`), so the small title always reads over it. The mask of the blur follows the
+  scroll (`progress` of `AndroidHeaderBlur`), and the blur keeps its full strength: a lower strength
+  is grainy, a strength of 0 turns the blur off and flashes, and a fade of a parent snapped.
+- An agent page (`set_backdrop`) shows in a web view with no touches. A build without the web view
+  module does not offer it. The phone keeps the newest page of the open chat's agent, and deletes it
+  at sign-out and when its server goes.
+- Bubbles are solid by default: the see-through fill of a bubble with no color (the control fill at
+  60%) and of another member (their color at 22%) is mixed onto the chat background or the backdrop
+  base, so nothing shows through it and a chat with no backdrop looks as before. The card of a table
+  out of a bubble does the same (`useSolidChatFill` in `chat-bubble-fill.tsx`). The See-through
+  bubbles switch in the Backdrop section of Settings › Appearance brings back the translucent fill,
+  only while a backdrop shows; the Appearance preview shows it. Do not add glass to bubbles.
+
 ## Development workflow
 
 Before implementing a mobile UI change:
@@ -407,6 +525,53 @@ Any fallback away from this ownership model must be explained in the change: wha
 AI agents must follow the same workflow and must not infer component APIs from memory. Before changing Expo Router, `@expo/ui`, or other Expo UI code, confirm the installed Expo major version and use its versioned documentation. Before using a HeroUI Native component, confirm the installed package API or project usage.
 
 An AI-generated UI change is incomplete when it introduces a custom navigation or search surface that a native API can own, duplicates an available HeroUI component, adds a second theme, or omits platform and accessibility fallbacks.
+
+## States other than success
+
+Every state that is not the success path uses one rule for its kind. Use the shared parts in
+`src/shared/components/states/` and `src/shared/lib/state-feedback.ts`. Do not make a local copy.
+
+| Kind | Rule | Use |
+| --- | --- | --- |
+| Could not load, whole screen | Icon tile, heading, body, error code, "Try again" | `LoadFailedView` |
+| Could not load, part of a screen | One red line with "Retry"; the rest of the screen stays | `RetryLine` |
+| Offline, saved copy | One status line under the title: reconnecting with the attempt and countdown, or offline with "Saved copy" and "Try now". The list stays | `ConnectionHeaderStatus` |
+| Action failed | Bottom sheet with a sad Bloub, title, body, error code with Copy, the action and Close | `showFailureAlert` |
+| Form error | Error under the field; a failed save shows red text and the code under the form, and the draft stays | `SheetFormField` `error`, `SaveError` with `cause` |
+| Not available | The row stays visible. Its page names the real cause: no permission, the server needs an update, or the server is offline | `UnavailableView` |
+| Phone permission | Sheet with an icon, the reason and "Open Settings" | `showPermissionSheet` |
+| Blocking | A sheet that the user cannot close, with one action | `BlockingOverlay`, `BlockingSheet` |
+| Confirm | Bottom sheet with a puzzled Bloub, title, body, the action (red when it deletes) and Cancel | `showConfirmSheet` |
+| Done | No toast or badge. The changed row or screen shows the result, with a success haptic | `haptics` |
+| Message not sent | A line under the bubble with visible Retry and Edit | chat outbox status |
+| Agent problem | A notice on the right edge of the timeline, colored by the cause, with one action under it | chat event rows |
+
+The HeroUI `secondary` button keeps its rounded-square shape, which matches the squircle tiles in
+the screens, with the control fill and a semibold label in the main text color (`global.css`). Do not
+use the stock style with an accent-colored label, and do not make it a pill.
+
+Inline actions in these states are plain semibold text in the main text color: `InlineAction`
+(HeroUI `Button variant="ghost" size="sm"`). Do not use accent-colored text links in content. Action
+rows in grouped settings lists keep their accent color.
+
+The sheets are one state layer (`StateLayer` in `src/app/_layout.tsx`) above the app:
+`FullWindowOverlay` on iOS and a transparent `Modal` on Android, like `UpdateRequiredOverlay` and
+`AppLockOverlay`. They are not routes, because a failure can come from a store, from inside a native
+form sheet or while the user is signed out, and a route cannot open over all of them. The app lock
+mounts after the layer, so it covers it. Sign-out clears the layer. `Alert.alert` stays only for
+prompts that are not a confirmation, such as a page dialog in the browser.
+
+State sheets come in fast: the scrim fades in and the sheet slides up in 120 ms with no spring, and
+both fade out in 80 ms. Do not add a longer or springy motion to a state sheet.
+
+A state or blocking sheet floats 8 pt from the sides of the screen. On iOS it is also 8 pt above the
+bottom edge, and its bottom padding clears the home indicator. On Android it stays above the
+navigation bar. On Android the sheet shows only after its `Modal` fills the screen
+(`useSettledOverlay`), because the first frame of the modal is shorter and the sheet jumps down.
+The scrim or backdrop shows at once, so the app lock never shows the app behind it.
+A state sheet hides the keyboard when it opens: on iOS the keyboard window is above the overlay and
+covers the sheet. A failure of a session that ended opens no sheet, because the "Session ended" sheet
+covers it.
 
 ## Haptics
 

@@ -97,8 +97,24 @@ REA **no** se usa en este repo (el código fuente ya está completo; tu skill lo
 
 ## 9. Mantenerte al día con el original
 
+El repo oficial ahora es `openbot-hub/openbot` (antes `nightly-labs/openbot`). El workflow **AS Bot sync** fusiona cada release oficial en la rama `as-bot`, compila y publica el instalador.
+
 ```powershell
-git remote add upstream https://github.com/nightly-labs/openbot.git   # si clonaste tu fork
-git fetch upstream; git merge upstream/main
+git remote set-url upstream https://github.com/openbot-hub/openbot.git
+git fetch upstream --tags
 ```
-El proyecto cambia a diario: haz tus cambios en ramas propias y concentrados en `features/` y `tokens.css` para que los merges duelan menos.
+
+Ojo: entre la v0.65 y la v0.66 el proyecto oficial reescribió su historial de git. Por eso `as-bot` se reconstruyó encima de la v0.92.0 (20 dic 2026). Desde ahí las fusiones vuelven a ser normales.
+
+## 10. Personalizaciones de AS Bot (mantenerlas mínimas)
+
+Regla: cada cambio vive en un archivo propio `as-bot-*` y en los archivos oficiales solo quedan una o dos líneas marcadas con `AS Bot fork`.
+
+| Qué | Archivo propio | Líneas en archivos oficiales |
+|---|---|---|
+| Nombre AS Bot, carpeta de datos `%APPDATA%\OpenBot`, AppUserModelID `com.asbot.desktop` | `src/main/as-bot-overrides.ts` | `src/main/index.ts` (import + 2 llamadas + título de la notificación de bienvenida) |
+| Cuota mensual de Copilot (proveedor integrado) en la tarjeta de uso | `src/backend/as-bot-copilot-usage.ts` (+ test) | `src/backend/agent/provider-runtime.ts` (import + rama `copilot`), `packages/ui/src/features/account/account-usage-view.ts` (`reportsUsage`) |
+| Nombre en títulos y carga | — | `package.json` (`productName`), `electron-builder.yml`, `src/renderer/*.html`, `browser-picture-in-picture.ts`, i18n `en`/`es` (`app.loading`, `window.*Title`), `scripts/verify-linux-package.ts` |
+| Sincronización con el oficial | `.github/workflows/as-bot-sync.yml` | — |
+
+Se quitaron en la v0.92 (chocaban en cada versión): reordenar iconos del rail arrastrando, todos los agentes ACP guardados en el rail y la vista previa de uso en el selector de modelo. Siguen en el historial de git (commits del 4 al 6 nov 2026) si algún día se quieren rehacer como módulo aislado.

@@ -7,6 +7,8 @@ export const messages = {
   "mcp.connect.notConnected": "Nie połączono",
   "mcp.connect.close": "Zamknij łączenie: {name}",
   "mcp.connect.getKey": "Uzyskaj klucz",
+  "mcp.connect.useKey": "Użyj klucza API zamiast tego",
+  "mcp.connect.useSignIn": "Zaloguj się zamiast tego",
   "mcp.connect.keyDescription":
     "Wklej dane uwierzytelniające z konta {name}. OpenBot połączy się za ich pomocą i przechowa je na: {host}.",
   "mcp.connect.thisComputer": "ten komputer",
@@ -26,13 +28,18 @@ export const messages = {
   "mcp.signIn.waiting": "Oczekiwanie na przeglądarkę…",
   "mcp.signIn.continue": "Przejdź do {name}",
   "mcp.signIn.pageDescription": "Ta strona jest otwarta w przeglądarce na: {host}. Zaloguj się tutaj.",
-  "mcp.server.loadFailed": "Nie udało się wczytać serwerów MCP.",
+  "mcp.signIn.copyHint": "Jeśli strona się nie wczytuje, skopiuj link i otwórz go w innej przeglądarce.",
+  "mcp.signIn.copyLink": "Kopiuj link",
+  "mcp.signIn.pasteHint":
+    "Jeśli logujesz się na innym urządzeniu, skopiuj na końcu adres z jego przeglądarki i wklej go tutaj.",
   "mcp.test.connected": {
     one: "Połączono · {count} narzędzie",
     few: "Połączono · {count} narzędzia",
     many: "Połączono · {count} narzędzi",
     other: "Połączono · {count} narzędzia",
   },
+  "mcp.test.noTools":
+    "Połączono, ale serwer nie udostępnia żadnych narzędzi. Sprawdź w ustawieniach usługi, które narzędzia są włączone, a potem przetestuj ponownie.",
   "mcp.status.testing": "Testowanie…",
   "mcp.status.failed": "Błąd",
   "mcp.status.enabled": "Włączony",
@@ -40,6 +47,7 @@ export const messages = {
   "mcp.status.signedIn": "Zalogowano",
   "mcp.status.signingIn": "Logowanie…",
   "mcp.status.signInNeeded": "Wymaga logowania",
+  "mcp.status.signInAppNeeded": "Wymaga aplikacji logowania",
   "mcp.status.refused": "Odmowa",
   "mcp.status.checkUrl": "Sprawdź URL",
   "mcp.status.noAnswer": "Brak odpowiedzi",
@@ -57,12 +65,6 @@ export const messages = {
   "mcp.panel.noAnswer": "Ten serwer nie odpowiedział.",
   "mcp.panel.connectTitle": "Połącz z własnym MCP",
   "mcp.panel.editTitle": "Edytuj serwer MCP",
-  "mcp.panel.changesNotSaved": "Zmiany nie zostały zapisane",
-  "mcp.panel.title": "Serwery MCP",
-  "mcp.panel.description":
-    "Serwery Model Context Protocol dają agentom tego serwera dodatkowe narzędzia. Agenci Claude i Codex otrzymują tylko serwery z tej listy; agenci OpenCode i Grok mogą też uruchamiać serwery z własnych plików konfiguracyjnych.",
-  "mcp.panel.connectCustom": "Połącz własny MCP",
-  "mcp.panel.empty": "Brak serwerów MCP.",
   "mcp.panel.enable": "Włącz {name}",
   "mcp.panel.detailsTitle": "Szczegóły",
   "mcp.panel.detailsDescription": "Nazwij ten serwer i wybierz, jak OpenBot ma się z nim łączyć.",
@@ -74,6 +76,8 @@ export const messages = {
   "mcp.panel.commandDescription":
     "Tylko program. To pole nie jest odczytywane jako wiersz poleceń, więc słowo takie jak serve-sqlite wpisz poniżej w Argumentach.",
   "mcp.panel.arguments": "Argumenty",
+  "mcp.panel.argumentsDescription":
+    "Wpisz każdy argument w osobnym wierszu, na przykład -y w jednym wierszu, a nazwę pakietu w następnym. Ścieżkę folderu ze spacjami zostaw w jednym wierszu.",
   "mcp.panel.addArgument": "Dodaj argument",
   "mcp.panel.argument": "Argument {position}",
   "mcp.panel.removeArgument": "Usuń argument {position}",
@@ -101,20 +105,15 @@ export const messages = {
   "mcp.panel.value": "Wartość",
   "mcp.panel.testTitle": "Test",
   "mcp.panel.testDescription":
-    "Łączy się raz z tymi ustawieniami i pokazuje oferowane narzędzia. Nic nie jest zapisywane ani przechowywane.",
+    "Łączy się raz z tymi ustawieniami i pokazuje oferowane narzędzia. Nie zapisuje ustawień serwera.",
   "mcp.panel.testConnection": "Testuj połączenie",
   "mcp.panel.notTested": "Jeszcze nie przetestowano.",
-  "mcp.panel.removeTitle": "Usunąć {name}?",
-  "mcp.panel.removeDescription":
-    "Jego narzędzia przestaną być dostępne dla agentów tego serwera. Konfiguracja nie zostanie zachowana.",
-  "mcp.panel.removeConfirm": "Usuń serwer MCP",
-  "mcp.panel.actionsFor": "Akcje: {name}",
-  "mcp.panel.testUnavailable": "Tego serwera nie można tutaj przetestować.",
   "mcp.panel.signIn": "Zaloguj się",
   "mcp.panel.signOut": "Wyloguj się",
   "mcp.panel.cancelSignIn": "Anuluj logowanie",
+  "mcp.panel.useAddress": "Użyj tego adresu",
   "mcp.panel.signInTo": "Zaloguj się do {name}",
-  "mcp.panel.cancelSignInTo": "Anuluj logowanie do {name}",
+  "mcp.panel.noSignInNeeded": "{name} nie wymaga logowania. Już działa.",
   "mcp.panel.signInWaiting": {
     one: "Dokończ logowanie w przeglądarce. OpenBot przestanie czekać po {count} minucie.",
     few: "Dokończ logowanie w przeglądarce. OpenBot przestanie czekać po {count} minutach.",
@@ -159,6 +158,7 @@ export const messages = {
   "mcp.signIn.relayDeviceDescription":
     "Zaloguj się na {page} w przeglądarce i zakończ tam logowanie. {host} sam wykryje logowanie.",
   "mcp.signIn.relayOpen": "Otwórz stronę logowania",
+  "mcp.signIn.relayCopy": "Kopiuj link",
   "mcp.signIn.relayPasteHint": "Jeśli przeglądarka nie wróci do OpenBot, skopiuj wyświetlany adres i wklej go tutaj.",
   "mcp.signIn.relayPasteRequired":
     "OpenBot nie może sam odebrać logowania z przeglądarki. Gdy skończysz, skopiuj wyświetlany adres i wklej go tutaj.",

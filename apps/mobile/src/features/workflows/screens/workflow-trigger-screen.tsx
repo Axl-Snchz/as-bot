@@ -1,4 +1,5 @@
 import { canAdministerServer, type RoutineSchedule, type WorkflowTriggerType } from "@openbot/contracts/ipc";
+import { webhookUrlWithToken } from "@openbot/contracts/signal-protocol/webhook-route";
 import type { MobileTextKey } from "@openbot/i18n/mobile";
 import {
   type RoutineScheduleDraft,
@@ -7,10 +8,8 @@ import {
   routineScheduleToDraft,
   switchDraftKind,
 } from "@openbot/team-client/routine-schedule-draft";
-import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams } from "expo-router";
 import { Typography } from "heroui-native";
-import Check from "lucide-react-native/icons/check";
 import { useEffect, useState } from "react";
 import { Alert } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -29,6 +28,7 @@ import {
 } from "@/features/workflows/components/workflow-chat-fields";
 import { DiscordTriggerFields } from "@/features/workflows/components/workflow-discord-fields";
 import { GitHubTriggerFields } from "@/features/workflows/components/workflow-github-fields";
+import { showWorkflowFailure } from "@/features/workflows/model/use-workflow-step-actions";
 import { useWorkflowDetail, useWorkflowGitHubSupported } from "@/features/workflows/model/use-workflows";
 import {
   SLACK_TRIGGER_DEFAULTS,
@@ -43,10 +43,11 @@ import {
   useMobileWorkspaceActions,
   useMobileWorkspaceSelector,
 } from "@/features/workspace/context/mobile-workspace-context";
+import { copyWithHaptic } from "@/shared/lib/clipboard";
 import { haptics } from "@/shared/lib/haptics";
 import { currentText, useText } from "@/shared/lib/text";
+import { Check } from "@/shared/ui/icons";
 
-/** The schedule that a new schedule trigger starts with, as on desktop. */
 const NEW_SCHEDULE: RoutineSchedule = { kind: "daily", time: "09:00" };
 
 const CHOICES = [
@@ -87,15 +88,19 @@ const SLACK_CHOICE: TriggerChoice = {
   description: "mobile.workflow.trigger.slackHint",
 };
 
-/** The trigger types that act as the host's GitHub App or messaging bot, with the fields a new one stores. */
-const HOST_TYPES: readonly WorkflowTriggerType[] = ["github", "discord", "telegram", "slack"];
+const EMAIL_CHOICE: TriggerChoice = {
+  type: "email",
+  title: "mobile.workflow.trigger.email",
+  description: "mobile.workflow.discord.triggerComputerOnly",
+};
+
+const HOST_TYPES: readonly WorkflowTriggerType[] = ["github", "discord", "telegram", "slack", "email"];
 const TRIGGER_DEFAULTS: Partial<Record<WorkflowTriggerType, Record<string, string>>> = {
   github: GITHUB_TRIGGER_DEFAULTS,
   telegram: TELEGRAM_TRIGGER_DEFAULTS,
   slack: SLACK_TRIGGER_DEFAULTS,
 };
 
-/** The editor sheet > Trigger: what starts the workflow, and its schedule or webhook. */
 export function WorkflowTriggerScreen() {
   const { t } = useText();
   const { nodeId } = useLocalSearchParams<{ nodeId: string }>();
@@ -113,7 +118,6 @@ export function WorkflowTriggerScreen() {
   const [schedule, setScheduleDraft] = useState<RoutineScheduleDraft>(() =>
     routineScheduleToDraft(node?.schedule ?? NEW_SCHEDULE),
   );
-  // The page starts from the last valid schedule, so a problem from an earlier visit is gone.
   useEffect(() => setTriggerProblem(false), [setTriggerProblem]);
   if (!draft || !node)
     return (
@@ -129,14 +133,11 @@ export function WorkflowTriggerScreen() {
   const choose = (next: WorkflowTriggerType) => {
     if (next === type) return;
     void haptics.selection();
-    // A new GitHub, Telegram or Slack trigger stores the fields that its rows show, as on desktop. Each of
-    // these triggers keeps an `event`, so a change from one to another writes the defaults again.
     const defaults = TRIGGER_DEFAULTS[next];
     const fromOther = HOST_TYPES.includes(type);
     setFields(node.id, {
       trigger: next,
       ...(defaults && (node.fields.event === undefined || fromOther) ? defaults : {}),
-      // A schedule needs a time zone; a trigger without one runs in the zone of the server.
       ...(next === "schedule" && !timezone ? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}),
     });
     if (next === "schedule") {
@@ -152,25 +153,30 @@ export function WorkflowTriggerScreen() {
     setTriggerProblem(problem);
     if (!problem) setSchedule(node.id, routineScheduleFromDraft(next));
   };
+  const savedWebhookUrl = async () => {
+    const reloaded = await saved.refetch();
+    return reloaded.data?.triggers.find((state) => state.nodeId === node.id)?.webhookUrl ?? null;
+  };
   const makeSecret = async () => {
     if (!draft.workflowId) return;
     const text = currentText();
     try {
-      const { secret } = await rotateWorkflowWebhookSecret(
+      const { secret, urlToken } = await rotateWorkflowWebhookSecret(
         { workflowId: draft.workflowId, nodeId: node.id },
         draft.serverId,
       );
       void haptics.notification("success");
+      const webhookUrl = savedTrigger?.webhookUrl ?? (await savedWebhookUrl());
+      const secretUrl = webhookUrl && urlToken ? webhookUrlWithToken(webhookUrl, urlToken) : null;
       Alert.alert(text.t("mobile.workflow.webhook.secretTitle"), secret, [
-        { text: text.t("mobile.workflow.webhook.copySecret"), onPress: () => void Clipboard.setStringAsync(secret) },
+        { text: text.t("mobile.workflow.webhook.copySecret"), onPress: () => copyWithHaptic(secret) },
+        ...(secretUrl
+          ? [{ text: text.t("mobile.workflow.webhook.copySecretUrl"), onPress: () => copyWithHaptic(secretUrl) }]
+          : []),
         { text: text.t("common.done"), style: "cancel" },
       ]);
     } catch (error) {
-      void haptics.notification("error");
-      Alert.alert(
-        text.t("mobile.workflow.webhook.secretFailed"),
-        text.errorMessage(error, text.t("mobile.workflow.alert.tryAgain")),
-      );
+      showWorkflowFailure(error, "mobile.workflow.webhook.secretFailed");
     }
   };
 
@@ -190,7 +196,7 @@ export function WorkflowTriggerScreen() {
             supportingText={savedTrigger.webhookUrl}
             onPress={() => {
               const url = savedTrigger.webhookUrl;
-              if (url) void Clipboard.setStringAsync(url).then(() => haptics.notification("success"));
+              if (url) copyWithHaptic(url);
             }}
           >
             <Typography.Paragraph>{t("mobile.workflow.detail.copyWebhook")}</Typography.Paragraph>
@@ -213,12 +219,10 @@ export function WorkflowTriggerScreen() {
       <SettingsSection title={t("mobile.workflow.trigger.startsWhen")}>
         {[
           ...CHOICES,
-          // Only an owner or admin adds a GitHub trigger, on a host that runs it, as on desktop.
           ...((admin && githubSupported) || type === "github" ? [GITHUB_CHOICE] : []),
           ...(type === "message" ? [MESSAGE_CHOICE] : []),
-          // Only the computer that runs OpenBot has the Discord roles. An owner or admin adds a Telegram or
-          // Slack trigger on a host that has a linked chat or workspace, as on desktop.
           ...(type === "discord" ? [DISCORD_CHOICE] : []),
+          ...(type === "email" ? [EMAIL_CHOICE] : []),
           ...(telegramOffered || type === "telegram" ? [TELEGRAM_CHOICE] : []),
           ...(slackOffered || type === "slack" ? [SLACK_CHOICE] : []),
         ].map((choice) => (
@@ -226,11 +230,11 @@ export function WorkflowTriggerScreen() {
             key={choice.type}
             checked={choice.type === type}
             disclosure={false}
-            // A change to or from a GitHub, Discord, Telegram or Slack trigger needs an owner or admin.
             disabled={
               !editable ||
               choice.type === "message" ||
               choice.type === "discord" ||
+              choice.type === "email" ||
               ((choice.type === "telegram" || choice.type === "slack") && !chats.editable) ||
               (!admin && (HOST_TYPES.includes(choice.type) || HOST_TYPES.includes(type)))
             }
@@ -239,7 +243,7 @@ export function WorkflowTriggerScreen() {
                 ? t("mobile.workflow.discord.triggerComputerOnly")
                 : t(choice.description)
             }
-            trailing={choice.type === type ? <Check size={18} color={accent} strokeWidth={2} /> : null}
+            trailing={choice.type === type ? <Check size={18} color={accent} /> : null}
             onPress={() => choose(choice.type)}
           >
             <Typography.Paragraph>{t(choice.title)}</Typography.Paragraph>

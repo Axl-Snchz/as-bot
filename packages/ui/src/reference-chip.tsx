@@ -10,9 +10,9 @@ export const referenceChipClasses = {
   name: "reference-chip-name",
 };
 
-/** What a reader hears before the name, so a chip is not just a word in the sentence. */
 const CHIP_KIND_LABELS = {
   agent: "chat.reference.kind.agent",
+  dashboard: "chat.reference.kind.dashboard",
   mcp: "chat.reference.kind.mcp",
   plugin: "chat.reference.kind.plugin",
   quote: "chat.reference.kind.quote",
@@ -23,6 +23,7 @@ const CHIP_KIND_LABELS = {
 
 const CHIP_OPEN_LABELS = {
   agent: "chat.reference.open.agent",
+  dashboard: "chat.reference.open.dashboard",
   mcp: "chat.reference.open.mcp",
   plugin: "chat.reference.open.plugin",
   quote: "chat.reference.open.quote",
@@ -31,9 +32,8 @@ const CHIP_OPEN_LABELS = {
   thread: "chat.reference.open.thread",
 } as const satisfies Record<ReferenceChipKind, string>;
 
-export type ReferenceChipKind = "agent" | "mcp" | "plugin" | "quote" | "skill" | "tab" | "thread";
+export type ReferenceChipKind = "agent" | "dashboard" | "mcp" | "plugin" | "quote" | "skill" | "tab" | "thread";
 
-/** Shared appearance for rendered references and contenteditable tokens. */
 export function ReferenceChip(props: {
   name: string;
   icon: JSX.Element;
@@ -41,7 +41,6 @@ export function ReferenceChip(props: {
   class?: string;
   style?: JSX.CSSProperties;
   onClick?: ((event: MouseEvent) => void) | undefined;
-  /** Sound cue for the click. The default is `open`. */
   "data-cuelume-tap"?: string;
 }) {
   const { t } = useText();
@@ -50,7 +49,6 @@ export function ReferenceChip(props: {
       <span class={referenceChipClasses.icon} aria-hidden="true">
         {props.icon}
       </span>
-      {/* The name is the user's text, so it takes its direction from its own letters. */}
       <span class={referenceChipClasses.name} dir="auto">
         {props.name}
       </span>

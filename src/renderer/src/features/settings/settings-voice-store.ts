@@ -4,6 +4,7 @@ import {
   ELEVENLABS_VOICE_MODEL_ID,
   type ElevenLabsSpeechVoice,
   isSpeechLanguage,
+  LOCAL_SERVER_ID,
   SPEECH_MODEL_ID,
   type SpeechKeyProvider,
   type SpeechModelId,
@@ -17,6 +18,8 @@ import {
   type VoiceServerInput,
   type VoiceServerSettings,
   type VoiceSettings,
+  type VoiceTurnPause,
+  type WhisperLanguage,
   type XaiSpeechVoice,
 } from "@openbot/contracts/ipc";
 import { toast } from "@openbot/ui";
@@ -28,16 +31,11 @@ import { changeSpeechSpeed, speechSpeed, updateSpeechSettings } from "../speech/
 import { voicePort } from "./voice-port";
 
 interface SettingsVoiceState {
-  /** One status for each model in `VOICE_MODELS`, or null before main answers. */
   statuses: Record<VoiceModelId, VoiceModelStatus | null>;
   settings: VoiceSettings | null;
-  /**
-   * The status of the model in the settings that reads replies aloud, and the settings, or null
-   * before main answers. A cloud model is "ready" when its key is saved.
-   */
   speech: { status: SpeechModelStatus | null; settings: SpeechSettings | null; listening: boolean };
-  /** The user's own voice server, or null when none is set up or before main answers. */
   server: VoiceServerSettings | null;
+  geminiLiveKey: boolean;
 }
 
 const EMPTY_STATUSES: SettingsVoiceState["statuses"] = {
@@ -46,6 +44,11 @@ const EMPTY_STATUSES: SettingsVoiceState["statuses"] = {
   "bark-3.0-plus": null,
   "whisper-turbo": null,
   "cohere-transcribe-03-2026": null,
+  "parakeet-ultra": null,
+  "qwen3-asr-0.6b": null,
+  "sense-voice-small": null,
+  "zipformer-thai": null,
+  "lomasub-open": null,
   [ELEVENLABS_VOICE_MODEL_ID]: null,
   "groq-whisper-large-v3-turbo": null,
   "groq-whisper-large-v3": null,
@@ -63,27 +66,26 @@ type FailureKey =
   | "settings.voice.server.saveFailed"
   | "settings.voice.server.removeFailed";
 
-/**
- * The Voice tab's view of the dictation models and settings. It is created by the settings page,
- * so a download that runs keeps its row while another tab is open.
- */
 export function createSettingsVoiceStore(active: () => boolean) {
   const [state, setState] = createStore<SettingsVoiceState>({
     statuses: { ...EMPTY_STATUSES },
     settings: null,
     speech: { status: null, settings: null, listening: false },
     server: null,
+    geminiLiveKey: false,
   });
-  const setServer = (server: VoiceServerSettings | null) =>
+  let serverRevision = 0;
+  const setServer = (server: VoiceServerSettings | null) => {
+    serverRevision += 1;
     setState((draft) => {
       draft.server = server;
     });
+  };
   const setStatus = (status: VoiceModelStatus) =>
     setState((draft) => {
       draft.statuses[status.modelId] = status;
     });
 
-  /** A status of another model, such as a Supertonic download that ends after a change to xAI, is old. */
   const setSpeechStatus = (status: SpeechModelStatus) => {
     const chosen = state.speech.settings?.modelId;
     if (chosen && status.modelId !== chosen) return;
@@ -92,10 +94,11 @@ export function createSettingsVoiceStore(active: () => boolean) {
     });
   };
 
-  // The tab listens only while it is open, and reads every status again each time it opens.
   createEffect(active, (isActive) => {
     if (!isActive) return;
     const voice = voicePort().voice;
+    const revision = serverRevision;
+    let closed = false;
     const stopModel = voice.onModelStatus(setStatus);
     const stopSpeechModel = voice.onSpeechModelStatus(setSpeechStatus);
     const stopServer = voice.onServerSettings(setServer);
@@ -105,18 +108,24 @@ export function createSettingsVoiceStore(active: () => boolean) {
       voice.getSpeechModelStatus(),
       voice.getSpeechSettings(),
       voice.getServer(),
+      voice.getGeminiLiveStatus(LOCAL_SERVER_ID),
     ])
-      .then(([statuses, settings, speechStatus, speechSettings, server]) => {
+      .then(([statuses, settings, speechStatus, speechSettings, server, gemini]) => {
+        if (closed) return;
         for (const status of statuses) setStatus(status);
         setState((draft) => {
           draft.settings = settings;
           draft.speech.status = speechStatus;
           draft.speech.settings = speechSettings;
-          draft.server = server;
+          if (revision === serverRevision) draft.server = server;
+          draft.geminiLiveKey = gemini.available;
         });
       })
-      .catch((error: unknown) => fail(error, "settings.voice.loadFailed"));
+      .catch((error: unknown) => {
+        if (!closed) fail(error, "settings.voice.loadFailed");
+      });
     return () => {
+      closed = true;
       stopModel();
       stopSpeechModel();
       stopServer();
@@ -131,7 +140,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
   }
 
   function download(modelId: VoiceModelId): void {
-    // Progress arrives as status events; the answer is the status when the download ends.
     void voicePort()
       .voice.downloadModel({ modelId })
       .then(setStatus)
@@ -145,7 +153,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
       .catch((error: unknown) => fail(error, "settings.voice.cancelFailed"));
   }
 
-  /** Deletes a downloaded model from this computer. The model in use downloads again at the next dictation. */
   function remove(modelId: VoiceModelId): void {
     void voicePort()
       .voice.removeModel({ modelId })
@@ -153,24 +160,34 @@ export function createSettingsVoiceStore(active: () => boolean) {
       .catch((error: unknown) => fail(error, "settings.voice.removeFailed"));
   }
 
+  let saveGeneration = 0;
+
   function save(patch: Partial<VoiceSettings>): void {
     const current = state.settings;
     if (!current) return;
-    const next = { ...current, ...patch };
+    const merged = { ...current, ...patch };
+    const next: VoiceSettings = {
+      modelId: merged.modelId,
+      language: merged.language,
+      preferredLanguages: merged.preferredLanguages ? [...merged.preferredLanguages] : null,
+    };
+    const generation = ++saveGeneration;
     setState((draft) => {
       draft.settings = next;
     });
     void voicePort()
       .voice.setSettings(next)
-      .then((saved) =>
+      .then((saved) => {
+        if (generation !== saveGeneration) return;
         setState((draft) => {
           draft.settings = saved;
-        }),
-      )
-      .catch((error: unknown) => {
-        setState((draft) => {
-          draft.settings = current;
         });
+      })
+      .catch((error: unknown) => {
+        if (generation === saveGeneration)
+          setState((draft) => {
+            draft.settings = current;
+          });
         fail(error, "settings.voice.saveFailed");
       });
   }
@@ -178,7 +195,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
   function downloadSpeech(): void {
     const analytics = desktopAnalytics.scope();
     const startedAt = performance.now();
-    // A cancelled download ends as "missing".
     const track = (phase: SpeechModelStatus["phase"]) =>
       analytics.track("speech_model_action", {
         action: "download",
@@ -220,7 +236,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
     setState((draft) => {
       draft.speech.settings = next;
     });
-    // In series with the speed saves of the voice panel and the players, so that no save loses another.
     return updateSpeechSettings(voicePort().voice, patch)
       .then((saved) => {
         setState((draft) => {
@@ -237,14 +252,13 @@ export function createSettingsVoiceStore(active: () => boolean) {
       });
   }
 
-  /** Saves the user's own voice server, or removes it with its key when `input` is null. */
   function saveServer(input: VoiceServerInput | null): Promise<boolean> {
     const spoke = state.server?.routes.speech === true;
     return voicePort()
       .voice.setServer({ server: input })
       .then((server) => {
         setServer(server);
-        // Replies go back to Supertonic: download it now, as Read replies aloud does.
+        if (!spoke && server?.routes.speech && state.speech.settings?.readReplies === false) setReadReplies(true);
         if (spoke && !server?.routes.speech && state.speech.settings?.readReplies && supertonicMissing())
           downloadSpeech();
         return true;
@@ -255,7 +269,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
       });
   }
 
-  /** A local model chosen with its Use button takes dictation back from the server. */
   function useModel(modelId: VoiceModelId): void {
     save({ modelId });
     const server = state.server;
@@ -263,25 +276,42 @@ export function createSettingsVoiceStore(active: () => boolean) {
       void saveServer({ address: server.address, apiKey: null, routes: { ...server.routes, dictation: false } });
   }
 
-  /** Voice conversations with Codex agents use Codex live voice. Nothing is downloaded for it. */
   function setCodexLive(codexLive: boolean): void {
-    void saveSpeech({ codexLive });
+    void saveSpeech(codexLive ? { codexLive, geminiLive: false } : { codexLive });
+  }
+
+  function setGeminiLive(geminiLive: boolean): void {
+    void saveSpeech(geminiLive ? { geminiLive, codexLive: false } : { geminiLive });
+  }
+
+  function setGeminiLiveKey(key: string | null): Promise<boolean> {
+    return voicePort()
+      .voice.setGeminiLiveKey({ key }, LOCAL_SERVER_ID)
+      .then((status) => {
+        setState((draft) => {
+          draft.geminiLiveKey = status.available;
+        });
+        return true;
+      })
+      .catch((error: unknown) => {
+        fail(error, key === null ? "settings.voice.apiKey.removeFailed" : "settings.voice.apiKey.saveFailed");
+        return false;
+      });
   }
 
   function setCodexLiveVoice(codexLiveVoice: CodexLiveVoice | null): void {
     void saveSpeech({ codexLiveVoice });
   }
 
-  /** Supertonic is the model in the settings, and it is not on this computer. A cloud model downloads nothing. */
+  function setTurnPause(turnPauseMs: VoiceTurnPause): void {
+    void saveSpeech({ turnPauseMs });
+  }
+
   function supertonicMissing(): boolean {
     const phase = state.speech.status?.phase;
     return state.speech.settings?.modelId === SPEECH_MODEL_ID && (phase === "missing" || phase === "error");
   }
 
-  /**
-   * Chooses the model that reads replies aloud. Main sends the status of the new model; a download
-   * of Supertonic that runs stops when another model is chosen.
-   */
   function setSpeechModel(modelId: SpeechModelId): void {
     void saveSpeech({ modelId }).then((saved) => {
       if (!saved) return;
@@ -289,7 +319,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
         .voice.getSpeechModelStatus()
         .then((status) => {
           setSpeechStatus(status);
-          // Back to Supertonic while replies are read aloud: download it, as Read replies aloud does.
           if (state.speech.settings?.readReplies && !state.server?.routes.speech && supertonicMissing())
             downloadSpeech();
         })
@@ -297,7 +326,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
     });
   }
 
-  /** Saves or removes the key of a provider of spoken replies. The ElevenLabs key is also the dictation key. */
   function setSpeechApiKey(provider: SpeechKeyProvider, key: string | null): Promise<boolean> {
     return voicePort()
       .voice.setSpeechApiKey({ provider, key })
@@ -311,7 +339,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
       });
   }
 
-  /** Saves or removes the key of a dictation provider. Main announces the status of each of its models. */
   function setDictationApiKey(provider: DictationKeyProvider, key: string | null): Promise<boolean> {
     return voicePort()
       .voice.setApiKey({ provider, key })
@@ -325,7 +352,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
       });
   }
 
-  /** Turning it on downloads the model, as the first dictation does, unless the server reads replies. */
   function setReadReplies(readReplies: boolean): void {
     void saveSpeech({ readReplies }).then((saved) => {
       desktopAnalytics.track("speech_settings_action", {
@@ -338,7 +364,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
     });
   }
 
-  /** Reads a sample in the language of the interface with the voice in the settings. */
   async function listen(sample: string): Promise<void> {
     if (state.speech.listening) {
       stopSpeech();
@@ -366,6 +391,8 @@ export function createSettingsVoiceStore(active: () => boolean) {
     remove,
     useModel,
     setLanguage: (language: VoiceLanguage) => save({ language }),
+    useModelForLanguage: (modelId: VoiceModelId, language: VoiceLanguage) => save({ modelId, language }),
+    setPreferredLanguages: (preferredLanguages: WhisperLanguage[]) => save({ preferredLanguages }),
     downloadSpeech,
     cancelSpeech,
     removeSpeech,
@@ -379,6 +406,10 @@ export function createSettingsVoiceStore(active: () => boolean) {
     setReadReplies,
     setCodexLive,
     setCodexLiveVoice,
+    setGeminiLive,
+    saveGeminiLiveKey: (key: string) => setGeminiLiveKey(key),
+    removeGeminiLiveKey: () => setGeminiLiveKey(null),
+    setTurnPause,
     setSpeechVoice: (voice: SpeechVoice) =>
       void saveSpeech({ voice }).then((saved) =>
         desktopAnalytics.track("speech_settings_action", {
@@ -388,7 +419,6 @@ export function createSettingsVoiceStore(active: () => boolean) {
           ...(saved ? {} : { failure_code: "update_failed" }),
         }),
       ),
-    /** The speed of replies, shared with the voice panel and the players of spoken replies. */
     speechSpeed,
     setSpeechSpeed: changeSpeechSpeed,
     listen,

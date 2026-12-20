@@ -1,3 +1,8 @@
+import {
+  ACCOUNT_DELETION_DELAY_DAYS,
+  type AccountDeletionStatus,
+  accountDeletionBlocked,
+} from "@openbot/contracts/account-deletion";
 import type {
   AccountSession,
   CentralAuthState,
@@ -6,13 +11,16 @@ import type {
   MobileConnectLink,
   OpenBotDesktopApi,
 } from "@openbot/contracts/ipc";
+import type { OwnerTransfer } from "@openbot/contracts/owner-transfer";
+import { sourceText } from "@openbot/i18n/source";
 import { clone, type Listener, type MockRuntime } from "./mock-support";
 
 export interface MockAuthOptions {
   authState?: CentralAuthState;
+  incomingOwnerTransfers?: OwnerTransfer[];
+  accountDeletion?: AccountDeletionStatus;
 }
 
-/** The OpenBot account: its sign-in state and the sessions signed in to it. */
 export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) {
   const defaultAuthState: CentralAuthState = {
     status: "signed_in",
@@ -25,6 +33,9 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
   };
   let authState = clone<CentralAuthState>(options.authState ?? defaultAuthState);
   let mobileConnectLink: MobileConnectLink | null = null;
+  let accountDeletion = clone<AccountDeletionStatus>(
+    options.accountDeletion ?? { scheduledAt: null, blockers: { paidPlans: 0, sharedServers: 0 } },
+  );
   let accountSessions: AccountSession[] = [
     {
       sessionId: "22222222-2222-4222-8222-222222222222",
@@ -52,6 +63,16 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
       hostedServer: true,
     },
     {
+      sessionId: "55555555-5555-4555-8555-555555555555",
+      name: "Team server",
+      kind: "desktop",
+      current: false,
+      connectedAt: Date.now() - 345_600_000,
+      lastActiveAt: Date.now() - 60_000,
+      hostedServer: true,
+      revocable: false,
+    },
+    {
       sessionId: "11111111-1111-4111-8111-111111111111",
       name: "Norbert’s iPhone",
       kind: "mobile",
@@ -67,6 +88,7 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
     domainCheck: false,
     connection: null,
   };
+  let incomingOwnerTransfers = clone(options.incomingOwnerTransfers ?? []);
   const authListeners = new Set<Listener<CentralAuthState>>();
   function emitAuthState(state: CentralAuthState): void {
     authState = clone(state);
@@ -113,6 +135,15 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
       emitAuthState(authState);
       return clone(authState);
     },
+    updateFollowUpPreferences: async (preferences) => {
+      if (authState.status !== "signed_in") return clone(authState);
+      authState = {
+        ...authState,
+        user: { ...authState.user, followUpPreferences: { ...preferences, revision: preferences.revision + 1 } },
+      };
+      emitAuthState(authState);
+      return clone(authState);
+    },
     updateChatColor: async (chatColor) => {
       if (authState.status !== "signed_in") return clone(authState);
       authState = { ...authState, user: { ...authState.user, chatColor } };
@@ -152,9 +183,24 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
         (session) => session.kind !== "mobile" || session.sessionId !== sessionId,
       );
     },
+    listExtensionSignInRequests: async () => ({ requests: [], snoozedUntil: null }),
+    answerExtensionSignInRequest: async () => ({ status: "blocked" as const }),
+    denyExtensionSignInRequest: async () => ({ snoozedUntil: null }),
+    unsnoozeExtensionSignIn: async () => undefined,
     listAccountSessions: async () => clone(accountSessions),
     revokeAccountSession: async (sessionId) => {
       accountSessions = accountSessions.filter((session) => session.sessionId !== sessionId);
+    },
+    getAccountDeletion: async () => clone(accountDeletion),
+    scheduleAccountDeletion: async () => {
+      if (!accountDeletionBlocked(accountDeletion) && accountDeletion.scheduledAt === null) {
+        accountDeletion = { ...accountDeletion, scheduledAt: Date.now() + ACCOUNT_DELETION_DELAY_DAYS * 86_400_000 };
+      }
+      return clone(accountDeletion);
+    },
+    cancelAccountDeletion: async () => {
+      accountDeletion = { ...accountDeletion, scheduledAt: null };
+      return clone(accountDeletion);
     },
     logout: async () => {
       authState = { status: "signed_out" };
@@ -162,6 +208,7 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
       return clone(authState);
     },
     openCompanySignIn: async () => clone(authState),
+    openHumanCheck: async () => true,
     getCompanySignIn: async () => clone(companySignIn),
     testCompanySignIn: async (input) => {
       companySignIn = {
@@ -204,10 +251,22 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
       }
       return clone(companySignIn);
     },
+    listOwnerTransfers: async () => clone(incomingOwnerTransfers),
+    acceptOwnerTransfer: async (transferId) => {
+      const transfer = incomingOwnerTransfers.find((candidate) => candidate.transferId === transferId);
+      if (!transfer) throw new Error(sourceText("error.remote.ownerTransferInvalid"));
+      incomingOwnerTransfers = incomingOwnerTransfers.filter((candidate) => candidate.transferId !== transferId);
+      return { hostId: transfer.hostId, hostName: transfer.hostName };
+    },
+    declineOwnerTransfer: async (transferId) => {
+      incomingOwnerTransfers = incomingOwnerTransfers.filter((candidate) => candidate.transferId !== transferId);
+    },
     onEvent: (listener) => {
       authListeners.add(listener);
       return () => authListeners.delete(listener);
     },
+    onOwnerTransfersChanged: () => () => undefined,
+    onExtensionSignInRequestsChanged: () => () => undefined,
   };
 
   return {

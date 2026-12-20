@@ -1,4 +1,10 @@
-import type { ConversationMessage, ConversationSnapshot, DeleteConversationMessageInput } from "@openbot/contracts/ipc";
+import {
+  type ConversationMessage,
+  type ConversationSnapshot,
+  type DeleteConversationMessageInput,
+  isAgentAnswer,
+  withDashboardPageLinkTitles,
+} from "@openbot/contracts/ipc";
 import { Effect } from "effect";
 import type { AgentStore } from "../agent-store";
 import type { AgentTasks } from "../agent-tasks/agent-tasks";
@@ -6,15 +12,17 @@ import type { MailboxStore } from "../mailbox-store";
 import { type MessageDeleteAccess, MessageDeleteRefused } from "../message-delete";
 import { type StoredStateFailure, storedSync } from "../stored-state-effects";
 import type { ConversationRuntime } from "./conversation-runtime";
+import { requestPreview } from "./delivery-content";
+import { isNoUpdateAnswer } from "./routine-quiet-runs";
 
 export interface MessageDeletionOptions {
   store: AgentStore;
   mailbox: MailboxStore;
   conversation: ConversationRuntime;
   tasks: AgentTasks;
+  agentsChanged: () => void;
 }
 
-/** The event that records the delete of one shown message. */
 const MESSAGE_DELETED_EVENT = "conversation.message-deleted";
 
 interface DeletionTarget {
@@ -25,31 +33,21 @@ interface DeletionTarget {
   message: ConversationMessage;
 }
 
-/**
- * Owns the delete of one shown message from an agent's own chat or from a side thread. It checks who
- * may delete the message and that no running work uses it, removes the mailbox copy with its files,
- * then records the delete with the conversation change, so no later sync, import or replay brings the
- * message back. The provider session can still hold the message: OpenBot does not change it.
- *
- * It never imports the agent service facade.
- */
 export class MessageDeletion {
   readonly #store: AgentStore;
   readonly #mailbox: MailboxStore;
   readonly #conversation: ConversationRuntime;
   readonly #tasks: AgentTasks;
+  readonly #agentsChanged: () => void;
 
   constructor(options: MessageDeletionOptions) {
     this.#store = options.store;
     this.#mailbox = options.mailbox;
     this.#conversation = options.conversation;
     this.#tasks = options.tasks;
+    this.#agentsChanged = options.agentsChanged;
   }
 
-  /**
-   * The mailbox copy goes first. When the conversation write fails after it, the message still shows,
-   * and a second delete completes the work: the mailbox step then has nothing to remove.
-   */
   readonly delete = Effect.fn("MessageDeletion.delete")(function* (
     this: MessageDeletion,
     input: DeleteConversationMessageInput,
@@ -61,17 +59,10 @@ export class MessageDeletion {
     if (!access.deleteAny && !sentBy(message, access.memberId))
       return yield* new MessageDeleteRefused({ reason: "forbidden" });
     if (this.#busy(snapshot, message)) return yield* new MessageDeleteRefused({ reason: "busy" });
-    const mailbox = yield* this.#mailbox.deleteShownMessage(agentId, message.id);
-    if (mailbox === "busy") return yield* new MessageDeleteRefused({ reason: "busy" });
-    yield* storedSync(() => {
-      // A turn can start while the mailbox step waits, so the write keeps the current active turn.
-      // The read also loads the chat again when main evicted it, so the delete is published.
-      // When the agent moved to another chat during the wait, the stored row of this thread decides.
+    const mailbox = yield* this.#mailbox.deleteShownMessage(agentId, message.id, () => {
       const current = taskId ? this.#tasks.read(agentId, taskId) : this.#conversation.ensureSnapshot(agentId, threadId);
       const activeTurnId =
-        current.threadId === threadId
-          ? current.activeTurnId
-          : this.#store.database.readConversationPage(agentId, threadId, { type: "latest" }, 1).activeTurnId;
+        current.threadId === threadId ? current.activeTurnId : this.#store.database.readActiveTurnId(agentId, threadId);
       const revision = this.#store.database.persistConversationChanges({
         agentId,
         threadId,
@@ -81,20 +72,46 @@ export class MessageDeletion {
         eventType: MESSAGE_DELETED_EVENT,
         detail: { messageId: message.id },
       });
-      const published = this.#conversation.forgetDeletedMessage(agentId, threadId, message.id, revision);
-      if (published) this.#conversation.publishConversation(published);
-      if (taskId) this.#tasks.changed(agentId);
+      const applyPreview =
+        !taskId && current.threadId === threadId && this.#store.get(agentId)?.threadId === threadId
+          ? this.#stagePreview(current, message)
+          : undefined;
+      return () => {
+        applyPreview?.();
+        const published = this.#conversation.forgetDeletedMessage(agentId, threadId, message.id, revision);
+        if (published) this.#conversation.publishConversation(published);
+        if (taskId) this.#tasks.changed(agentId);
+        if (applyPreview) this.#agentsChanged();
+      };
     });
+    if (mailbox === "busy") return yield* new MessageDeleteRefused({ reason: "busy" });
   }, Effect.uninterruptible);
 
-  /** The thread and the shown message that the input names, or null when no shown message has the id. */
+  #stagePreview(current: ConversationSnapshot, message: ConversationMessage): (() => void) | undefined {
+    const preview = (item: ConversationMessage) =>
+      item.author === "user"
+        ? requestPreview(item.text, item.attachments ?? [], this.#store.list())
+        : withDashboardPageLinkTitles(item.text);
+    const latest = current.messages.findLast(isPreviewMessage);
+    const deletingLatest = latest?.id === message.id;
+    const cached = deletingLatest
+      ? current.messages.findLast((item) => item.id !== message.id && isPreviewMessage(item))
+      : latest;
+    const next =
+      cached ?? this.#store.database.findLastConversationMessage(current.agentId, current.threadId, isPreviewMessage);
+    return this.#store.stageDeletedPreview(
+      current.agentId,
+      next ? preview(next) : "",
+      deletingLatest || !next ? undefined : preview(message),
+    );
+  }
+
   #target(input: DeleteConversationMessageInput): DeletionTarget | null {
     const agent = this.#store.list().find((candidate) => candidate.id === input.agentId);
     if (!agent) return null;
     const taskId = input.taskId ?? null;
     let snapshot: ConversationSnapshot;
     if (taskId) {
-      // An archived thread keeps its messages, so they can be deleted too.
       if (!this.#tasks.has(agent.id, taskId)) return null;
       snapshot = this.#tasks.read(agent.id, taskId);
     } else {
@@ -109,7 +126,6 @@ export class MessageDeletion {
     return message ? { agentId: agent.id, threadId, taskId, snapshot, message } : null;
   }
 
-  /** A message of the running turn, a message that streams, and a message that waits or runs in the queue. */
   #busy(snapshot: ConversationSnapshot, message: ConversationMessage): boolean {
     if (message.status === "streaming") return true;
     if (snapshot.activeTurnId !== null && message.turnId === snapshot.activeTurnId) return true;
@@ -119,14 +135,15 @@ export class MessageDeletion {
   }
 }
 
+function isPreviewMessage(message: ConversationMessage): boolean {
+  if (message.author === "user") return message.source !== "routine" && !message.itemType;
+  return message.status === "completed" && isAgentAnswer(message) && !isNoUpdateAnswer(message.text);
+}
+
 function isActiveStatus(status: string): boolean {
   return status === "queued" || status === "starting" || status === "running";
 }
 
-/**
- * Whether this person sent the message. A null member is the user of this computer, whose messages
- * carry no member. A routine's message has the user's author, but no person sent it.
- */
 function sentBy(message: ConversationMessage, memberId: string | null): boolean {
   return message.author === "user" && message.source !== "routine" && (message.senderMember?.id ?? null) === memberId;
 }

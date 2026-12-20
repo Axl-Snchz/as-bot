@@ -1,24 +1,11 @@
-// Checks the idle release of Codex sessions. One Codex app server holds every thread of its account,
-// with the MCP servers and terminals of each thread, until the whole process is idle. OpenBot now
-// unsubscribes from each idle thread, so the app server unloads it, and resumes it at the next turn.
-// Runs the real agent service with a fake Codex app-server that forgets a thread at
-// `thread/unsubscribe`: a turn on it without `thread/resume` first fails.
-// 1. Timeout: the session of an idle agent is released after the injected timeout. The next message
-//    resumes the same session before its turn starts.
-// 2. Background terminal: a session whose thread has a background terminal stays loaded. It is
-//    released after the terminal ends.
-// 3. Race: a message arrives while the release waits for the terminal check. The turn runs on the
-//    loaded session, and the release comes only after that turn ends.
-// 4. Limit: with a long timeout, the end of a turn releases at once the older idle session of the same
-//    app server, and keeps the newer one.
-// `bun run test:codex-idle-thread-release`. Writes .openbot-build/codex-idle-thread-release-e2e/report.json.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AGENT_PROVIDERS } from "@openbot/contracts/ipc";
 import { Effect } from "effect";
 import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
+import { completeLines } from "./complete-lines";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/codex-idle-thread-release-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-codex-idle-"));
@@ -29,7 +16,6 @@ const controlPath = join(root, "control.json");
 const fakeCodex = join(root, "codex");
 const defaultHome = join(home, ".codex");
 
-// Before the service modules load: the Codex process and the stores read the home folder.
 process.env.HOME = home;
 process.env.CODEX_HOME = defaultHome;
 process.env.OPENBOT_CODEX_PATH = fakeCodex;
@@ -43,10 +29,6 @@ const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 
-// A Codex app-server that saves a rollout when a turn completes, resumes a thread from it, and
-// forgets a thread at `thread/unsubscribe`, as the real one does when it unloads the thread. The
-// control file gives each thread a background terminal (`terminals`), holds the answer to the
-// terminal list (`holdList`), and holds the end of each turn (`holdTurns`).
 const FAKE_CODEX = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -86,6 +68,13 @@ const answer = (message) => {
       loaded.add(id);
       return write({ id: message.id, result: { thread: { id, turns: [] } } });
     }
+    case "thread/realtime/start": {
+      const threadId = params.threadId;
+      write({ id: message.id, result: {} });
+      write({ method: "thread/realtime/sdp", params: { threadId, sdp: "answer" } });
+      return write({ method: "thread/realtime/transcript/delta", params: { threadId, role: "user", delta: "Where is" } });
+    }
+    case "thread/realtime/stop": return write({ id: message.id, result: {} });
     case "thread/resume":
       if (!loaded.has(params.threadId) && !hasRollout(params.threadId))
         return write({ id: message.id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } });
@@ -94,6 +83,12 @@ const answer = (message) => {
     case "thread/unsubscribe":
       loaded.delete(params.threadId);
       return write({ id: message.id, result: { status: "unsubscribed" } });
+    case "thread/archive":
+      loaded.delete(params.threadId);
+      return setTimeout(() => {
+        write({ id: message.id, result: {} });
+        log({ answered: message.method, threadId: params.threadId });
+      }, 200);
     case "thread/backgroundTerminals/list": {
       const send = () => {
         if (control().holdList) return setTimeout(send, 25);
@@ -151,7 +146,6 @@ interface ProtocolLine {
   sent?: string;
 }
 
-/** What the next turn of a released session sent, in order. */
 interface ResumedTurn {
   sameSession: boolean;
   resumedBeforeTurn: boolean;
@@ -164,6 +158,9 @@ interface Report {
   timeout?: { thread: string; released: boolean; next: ResumedTurn };
   backgroundTerminal?: { thread: string; checksWhileHeld: number; releasedWhileHeld: boolean; releasedAfter: boolean };
   race?: { thread: string; turnResumed: boolean; releasedAfterTurnEnd: boolean };
+  voice?: { resumedWhileSpeaking: boolean; turnsBeforeHangup: number; reusedAfterHangup: boolean };
+  transcribedVoice?: { resumes: number; turnsWhilePreparing: number; next: ResumedTurn };
+  refreshedVoice?: { resumes: number; turnsWhilePreparing: number; next: ResumedTurn };
   limit?: {
     older: string;
     newer: string;
@@ -172,6 +169,7 @@ interface Report {
     olderNext: ResumedTurn;
     newerReleasedAfterOlderTurn: boolean;
   };
+  delete?: { thread: string; archivedBeforeReturn: boolean; workspaceRemoved: boolean };
   errors?: { agentId: string; code: string; message: string }[];
   error?: string;
 }
@@ -180,6 +178,7 @@ const report: Report = { passed: false };
 const unused = () => Effect.die(new Error("Not used by this check."));
 const browser: AgentBrowserHost = {
   listTabs: () => [],
+  toolCanUseTab: () => false,
   beginTakeover: unused,
   endTakeover: () => {},
   userControlTabFor: () => null,
@@ -200,8 +199,7 @@ const browser: AgentBrowserHost = {
 
 function protocol(): ProtocolLine[] {
   try {
-    return readFileSync(logPath, "utf8")
-      .split("\n")
+    return completeLines(readFileSync(logPath, "utf8"))
       .filter(Boolean)
       .map((line): ProtocolLine => JSON.parse(line));
   } catch {
@@ -209,7 +207,6 @@ function protocol(): ProtocolLine[] {
   }
 }
 
-/** Waits for a state of the service or of the fake Codex. */
 async function waitFor<T>(label: string, read: () => T | null | undefined | false, timeoutMs = 20_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -233,7 +230,6 @@ const count = (method: string, threadId: string, from = 0) =>
 
 await writeFile(fakeCodex, FAKE_CODEX, { mode: 0o755 });
 
-/** One run of the app on the profile, with the injected idle release. */
 async function startApp(codexIdleSessions: { releaseAfterMs: number; idleLimit: number }) {
   const database = new OpenBotDatabase(userData);
   const store = new AgentStore(userData, home, database);
@@ -278,7 +274,6 @@ async function createAgent(app: App, name: string): Promise<{ agentId: string; t
   return { agentId: agent.id, thread };
 }
 
-/** Sends a message to an agent whose session was released, and reads what its turn sent. */
 async function nextTurn(app: App, agentId: string, thread: string): Promise<ResumedTurn> {
   const from = protocol().length;
   await runCauseEffect(app.agents.sendMessage({ agentId, text: "Next message." }));
@@ -299,14 +294,12 @@ const resumedCleanly = (turn: ResumedTurn) =>
   turn.sameSession && turn.resumedBeforeTurn && turn.turnStarts === 1 && turn.newThreads === 0;
 
 control({});
-// A short timeout, so each idle session goes soon.
 let app = await startApp({ releaseAfterMs: 300, idleLimit: 1 });
 const errors: Report["errors"] = [];
 try {
   await runCauseEffect(app.agents.initialize());
   await waitFor("Codex to be ready", () => app.agents.getStatus().phase === "ready");
 
-  // 1. Timeout.
   const timeout = await createAgent(app, "Timeout");
   await waitFor("the idle release of the first session", () => requested("thread/unsubscribe", timeout.thread) >= 0);
   report.timeout = {
@@ -315,7 +308,6 @@ try {
     next: await nextTurn(app, timeout.agentId, timeout.thread),
   };
 
-  // 2. Background terminal. Each check finds a terminal, so the timer starts again.
   control({ terminals: true });
   const terminal = await createAgent(app, "Terminal");
   await waitFor("two terminal checks", () => count("thread/backgroundTerminals/list", terminal.thread) >= 2);
@@ -325,7 +317,6 @@ try {
   await waitFor("the release after the terminal ended", () => requested("thread/unsubscribe", terminal.thread) >= 0);
   report.backgroundTerminal = { thread: terminal.thread, checksWhileHeld, releasedWhileHeld, releasedAfter: true };
 
-  // 3. Race. The terminal check waits, and a turn starts on the loaded session in that time.
   const raceFrom = protocol().length;
   control({ holdList: true });
   const race = await createAgent(app, "Race");
@@ -337,7 +328,6 @@ try {
   const messageFrom = protocol().length;
   await runCauseEffect(app.agents.sendMessage({ agentId: race.agentId, text: "Message during the release." }));
   await waitFor("the turn during the release", () => count("turn/start", race.thread, messageFrom) > 0);
-  // The check answers while the turn runs. A release now would unsubscribe the running turn.
   control({ holdTurns: true });
   await waitFor("the terminal answer", () =>
     protocol()
@@ -360,7 +350,6 @@ try {
   };
   errors.push(...app.errors);
 
-  // 4. Limit. A new run of the app with a long timeout: only the limit releases a session.
   await runCauseEffect(app.agents.stop());
   app.database.close();
   app = await startApp({ releaseAfterMs: 10 * 60_000, idleLimit: 1 });
@@ -389,6 +378,51 @@ try {
     olderNext,
     newerReleasedAfterOlderTurn: true,
   };
+
+  const voiceFrom = protocol().length;
+  const call = await runCauseEffect(app.agents.startLiveVoice({ agentId: newer.agentId, sdp: "offer" }, null));
+  await waitFor(
+    "the idle chat to resume during speech",
+    () => requested("thread/resume", newer.thread, voiceFrom) >= 0,
+  );
+  await runCauseEffect(app.agents.stopLiveVoice(call.sessionId));
+  const turnsBeforeHangup = count("turn/start", newer.thread, voiceFrom);
+  const next = await nextTurn(app, newer.agentId, newer.thread);
+  report.voice = {
+    resumedWhileSpeaking: count("thread/resume", newer.thread, voiceFrom) === 1,
+    turnsBeforeHangup,
+    reusedAfterHangup: next.sameSession && next.turnStarts === 1 && next.newThreads === 0 && !next.resumedBeforeTurn,
+  };
+
+  await waitFor(
+    "the first chat to become idle after the live voice call",
+    () => requested("thread/unsubscribe", older.thread, voiceFrom) >= 0,
+  );
+  const prepareAndSpeak = async () => {
+    const from = protocol().length;
+    await runCauseEffect(app.agents.prepareVoiceAgent(older.agentId));
+    await runCauseEffect(app.agents.prepareVoiceAgent(older.agentId));
+    return {
+      resumes: count("thread/resume", older.thread, from),
+      turnsWhilePreparing: count("turn/start", older.thread, from),
+      next: await nextTurn(app, older.agentId, older.thread),
+    };
+  };
+  report.transcribedVoice = await prepareAndSpeak();
+  app.agents.responseStyleChanged();
+  report.refreshedVoice = await prepareAndSpeak();
+
+  const deleted = await createAgent(app, "Delete");
+  const workspace = app.store.list().find((agent) => agent.id === deleted.agentId)?.workspacePath ?? "";
+  const deleteFrom = protocol().length;
+  await runCauseEffect(app.agents.deleteAgent(deleted.agentId));
+  report.delete = {
+    thread: deleted.thread,
+    archivedBeforeReturn: protocol()
+      .slice(deleteFrom)
+      .some((line) => line.answered === "thread/archive" && line.threadId === deleted.thread),
+    workspaceRemoved: workspace !== "" && !existsSync(workspace),
+  };
   errors.push(...app.errors);
   report.errors = errors;
 
@@ -400,6 +434,20 @@ try {
     report.race.releasedAfterTurnEnd &&
     report.limit.newerKept &&
     resumedCleanly(report.limit.olderNext) &&
+    report.voice.resumedWhileSpeaking &&
+    report.voice.turnsBeforeHangup === 0 &&
+    report.voice.reusedAfterHangup &&
+    [report.transcribedVoice, report.refreshedVoice].every(
+      (voice) =>
+        voice.resumes === 1 &&
+        voice.turnsWhilePreparing === 0 &&
+        voice.next.sameSession &&
+        voice.next.turnStarts === 1 &&
+        voice.next.newThreads === 0 &&
+        !voice.next.resumedBeforeTurn,
+    ) &&
+    report.delete.archivedBeforeReturn &&
+    report.delete.workspaceRemoved &&
     errors.length === 0;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

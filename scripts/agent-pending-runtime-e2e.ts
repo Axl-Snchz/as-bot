@@ -1,8 +1,3 @@
-// Checks that a queued provider change survives a store reload, and that a handover that lands
-// clears it. No provider, account or network is started.
-// Run: `bun scripts/agent-pending-runtime-e2e.ts`.
-// Writes .openbot-build/agent-pending-runtime-e2e/report.json.
-
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -65,11 +60,15 @@ try {
 
   await step("The queued runtime survives a reload", async () => {
     const reopened = new AgentStore(statePath, homePath, new OpenBotDatabase(statePath));
-    await runCauseEffect(reopened.initialize());
-    const loaded = reopened.list().find((candidate) => candidate.id === agent.id);
-    assert.ok(loaded);
-    assert.deepEqual(loaded.pendingRuntime, pending);
-    return loaded.pendingRuntime;
+    try {
+      await runCauseEffect(reopened.initialize());
+      const loaded = reopened.list().find((candidate) => candidate.id === agent.id);
+      assert.ok(loaded);
+      assert.deepEqual(loaded.pendingRuntime, pending);
+      return loaded.pendingRuntime;
+    } finally {
+      reopened.database.close();
+    }
   });
 
   await step("A provider handover that lands clears the queued runtime", async () => {
@@ -96,6 +95,7 @@ try {
     });
   }
 } finally {
+  database.close();
   await rm(root, { recursive: true, force: true }).catch(() => undefined);
   mkdirSync(OUT, { recursive: true });
   writeFileSync(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);

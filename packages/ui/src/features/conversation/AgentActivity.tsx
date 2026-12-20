@@ -1,4 +1,4 @@
-import type { AgentStepActivity } from "@openbot/contracts/ipc";
+import type { AgentStepActivity, TurnRetryWait } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createUniqueId, Show } from "solid-js";
@@ -7,12 +7,9 @@ import type { AgentProfile } from "../../data";
 import { ChevronDown } from "../../icons";
 import { useText } from "../../text";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import { ActivityShine } from "./ActivityShine";
 import { type AgentStep, AgentStepList } from "./AgentSteps";
 
-/**
- * The English source of each label. A label is an identifier here: render it with
- * `t(agentActivityLabelKey(label))`.
- */
 export const AGENT_ACTIVITY_LABELS = [
   "Working on it…",
   "Thinking it through…",
@@ -44,19 +41,10 @@ const AGENT_ACTIVITY_LABEL_KEYS = {
   "Cooking up something useful…": "chat.activity.cookingUp",
 } as const satisfies Record<AgentActivityLabel, AppTextKey>;
 
-/** The catalog key that renders `label` in the interface language. */
 export function agentActivityLabelKey(label: AgentActivityLabel): AppTextKey {
   return AGENT_ACTIVITY_LABEL_KEYS[label];
 }
 
-/**
- * The line the indicator shows while an agent works.
- *
- * Only the wording is drawn. The avatar used to draw an animation from here too, which is how a
- * turn could turn the agent into a comet and the next one into a burst of particles: a silhouette
- * is identity, so it is not something to shuffle. The face now follows the `working` mood like
- * every other avatar in the app.
- */
 export function nextAgentActivityLabel(
   previous?: AgentActivityLabel,
   random: () => number = Math.random,
@@ -64,45 +52,46 @@ export function nextAgentActivityLabel(
   return pickActivityLabel(previous, random);
 }
 
-/**
- * A step shorter than this shows no time. Most steps end sooner, and a counter that appears and
- * goes away at once is only noise.
- */
 const ELAPSED_VISIBLE_AFTER_MS = 5_000;
+const PLAIN_ELAPSED_VISIBLE_AFTER_MS = 60_000;
 
 export function AgentActivityIndicator(props: {
   agent: AgentProfile | undefined;
   detail?: string | null;
   label: AgentActivityLabel;
   phase?: "active" | "exiting";
-  /**
-   * When the current line started, from `Date.now()`. A long step then shows how long it has run,
-   * so a working agent reads differently from a stalled one.
-   */
   since?: number;
-  /** The steps of the running turn. With steps, a chevron opens them under the line. */
   steps?: readonly AgentStep[] | undefined;
-  /** The "Show agent steps" setting: the steps are open when the turn starts. */
   stepsOpenByDefault?: boolean | undefined;
-  /**
-   * The provider name, when nothing has come from the provider for a while or the computer has no
-   * network. The line then says that it waits, with no shine, because a silent provider is not visible work.
-   */
   waitingFor?: string | null | undefined;
-  /**
-   * The line shows only what the agent does now, as the step names it, and nothing more: no label
-   * while no step is named, no time and no steps. The avatar shows what the step does, and each new
-   * label rises into place.
-   */
   plain?: boolean | undefined;
-  /** What the running step does, as the host names it. A plain line shows it on the avatar. */
+  outputShown?: boolean | undefined;
   activity?: AgentStepActivity | null | undefined;
+  thinkingAfterStep?: boolean | undefined;
+  retry?: TurnRetryWait | undefined;
+  providerName?: string | undefined;
 }) {
   const { t, format } = useText();
-  // While the model reads the result of a step, a plain line keeps the name of that step: the host's
-  // "Reviewing the latest tool result…" would replace each step name a moment after it shows. The
-  // review text stays as the detail when the answer starts and the step kind goes, so it is kept out
-  // until a new step names itself.
+  const retryClock = createElapsed(() => (props.phase === "exiting" ? undefined : props.retry?.startedAt));
+  const duration = (ms: number) => {
+    const total = Math.max(1, Math.ceil(ms / 1_000));
+    const seconds = format.number(total % 60, { style: "unit", unit: "second", unitDisplay: "narrow" });
+    if (total < 60) return seconds;
+    const minutes = format.number(Math.floor(total / 60), { style: "unit", unit: "minute", unitDisplay: "narrow" });
+    return total % 60 === 0 ? minutes : `${minutes} ${seconds}`;
+  };
+  const retryLabel = createMemo(() => {
+    const retry = props.retry;
+    if (!retry) return null;
+    const provider = props.providerName ?? t("chat.activity.retryProviderFallback");
+    const nextInMs = retry.nextAttemptAt - retry.startedAt - retryClock();
+    return nextInMs > 0
+      ? t("chat.activity.retryWait", { provider, time: duration(nextInMs) })
+      : t("chat.activity.retryNow", { provider });
+  });
+  const retryElapsed = createMemo(() =>
+    props.retry ? t("chat.activity.retryingFor", { time: duration(retryClock()) }) : null,
+  );
   let reviewDetail: string | null | undefined;
   const detail = createMemo<string | null | undefined>((previous) => {
     if (!props.plain) return props.detail;
@@ -110,30 +99,36 @@ export function AgentActivityIndicator(props: {
     return previous && props.detail && props.detail === reviewDetail ? previous : props.detail;
   });
   const label = () => {
+    const retry = retryLabel();
+    if (retry) return retry;
     const provider = props.waitingFor;
     if (provider) return t("chat.activity.waitingFor", { provider });
     return detail() ?? t(agentActivityLabelKey(props.label));
   };
-  /** The text on the line. A plain line shows no general label: the moving avatar says that the agent works. */
-  const shownLabel = () => (props.plain && !props.waitingFor && !detail() ? null : label());
+  const plainGeneralLabel = () => props.plain && !props.retry && !props.waitingFor && !detail();
+  const hiddenPlainGeneralLabel = () => plainGeneralLabel() && !props.thinkingAfterStep;
+  const shownLabel = () => (hiddenPlainGeneralLabel() && props.outputShown ? null : label());
   const statusLabel = () => {
     const name = props.agent?.name ?? t("chat.activity.agentFallback");
-    const provider = props.waitingFor;
+    const provider = props.waitingFor ?? (props.retry ? props.providerName : undefined);
     return provider
       ? t("chat.activity.waitingStatus", { name, provider })
       : t("chat.activity.status", { name, label: label() });
   };
-  // A named function, not a ternary in the prop: the compiler wraps a ternary prop in a memo, and
-  // the avatar reads its mood in a tracked effect, where a new memo halts the reactive system.
-  const mood = () => (props.waitingFor ? "connecting" : "working");
-  const waiting = () => (props.waitingFor ? "true" : undefined);
+  const providerWait = () => Boolean(props.waitingFor || props.retry);
+  const mood = () => (providerWait() ? "connecting" : "working");
+  const waiting = () => (providerWait() ? "true" : undefined);
   const plain = () => (props.plain ? "true" : undefined);
-  const avatarActivity = () => (props.plain && !props.waitingFor ? (props.activity ?? null) : undefined);
-  const shownSteps = () => (props.plain ? undefined : props.steps);
-  const elapsedMs = createElapsed(() => (props.phase === "exiting" || props.plain ? undefined : props.since));
+  const avatarActivity = () => (props.plain && !providerWait() ? (props.activity ?? null) : undefined);
+  const shownSteps = () => props.steps;
+  const elapsedMs = createElapsed(() => (props.phase === "exiting" ? undefined : props.since));
   const elapsed = createMemo(() => {
+    const retrying = retryElapsed();
+    if (retrying) return retrying;
     const ms = elapsedMs();
-    if (ms < ELAPSED_VISIBLE_AFTER_MS) return null;
+    const plainDelay = props.plain && !props.thinkingAfterStep;
+    if (ms < (plainDelay ? PLAIN_ELAPSED_VISIBLE_AFTER_MS : ELAPSED_VISIBLE_AFTER_MS)) return null;
+    if (props.plain && (hiddenPlainGeneralLabel() || (!props.waitingFor && detail() !== props.detail))) return null;
     const total = Math.floor(ms / 1_000);
     const seconds = format.number(total % 60, { style: "unit", unit: "second", unitDisplay: "narrow" });
     if (total < 60) return seconds;
@@ -156,11 +151,24 @@ export function AgentActivityIndicator(props: {
         <AgentAvatar agent={props.agent} mood={mood()} activity={avatarActivity()} class="agent-activity-avatar" />
         <Show
           when={plain()}
-          fallback={<Show when={shownLabel()}>{(text) => <span class="agent-activity-label">{text()}</span>}</Show>}
+          fallback={
+            <Show when={shownLabel()}>
+              {(text) => (
+                <span class="agent-activity-label">
+                  {text()}
+                  <ActivityShine text={text()} />
+                </span>
+              )}
+            </Show>
+          }
         >
-          {/* Keyed, so that each new label is a new element and plays its entrance. */}
           <Show when={shownLabel()} keyed>
-            {(text) => <span class="agent-activity-label">{text}</span>}
+            {(text) => (
+              <span class="agent-activity-label">
+                {text}
+                <ActivityShine text={text} />
+              </span>
+            )}
           </Show>
         </Show>
         <Show when={elapsed()}>{(time) => <span class="agent-activity-elapsed">{time()}</span>}</Show>
@@ -169,15 +177,9 @@ export function AgentActivityIndicator(props: {
   );
 }
 
-/**
- * The activity line, with a chevron that opens the steps of the running work under it. The agent
- * chat and the channel give the faces and the label as children, so both have one steps toggle.
- */
 export function AgentActivityBody(props: {
-  /** A class for the line besides `agent-activity-content`. */
   class?: string;
   steps?: readonly AgentStep[] | undefined;
-  /** The "Show agent steps" setting: the steps are open when the work starts. */
   stepsOpenByDefault?: boolean | undefined;
   live: boolean;
   children: JSX.Element;
@@ -187,7 +189,6 @@ export function AgentActivityBody(props: {
   const [stepsChoice, setStepsChoice] = createSignal<boolean>();
   const hasSteps = () => (props.steps?.length ?? 0) > 0;
   const stepsOpen = () => hasSteps() && (stepsChoice() ?? props.stepsOpenByDefault === true);
-  // A new turn starts with no steps, and with the setting again.
   createEffect(hasSteps, (has) => {
     if (!has) setStepsChoice(undefined);
   });
@@ -222,7 +223,6 @@ export function AgentActivityBody(props: {
   );
 }
 
-/** Milliseconds since `since`, ticking each second while there is one, and 0 when there is not. */
 function createElapsed(since: () => number | undefined) {
   const [now, setNow] = createSignal(Date.now());
   createEffect(

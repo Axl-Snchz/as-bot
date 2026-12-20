@@ -1,17 +1,3 @@
-// Runs issues #2897 and #4468 end to end on the real `codex app-server`: a code-mode-only model, as
-// Codex describes GPT-6, and an OpenBot MCP server. Codex defers such a model's MCP tools into its
-// `exec` cell. #2897 made each MCP namespace direct-only, so each request carried the schema of every
-// MCP tool. Since #4468 only Computer Use stays direct; the model finds another server's tools in
-// `ALL_TOOLS` inside `exec`, as the developer instructions tell it. The payload is the one
-// `codexDisabledServers`, `codexMcpServers`, `codexThreadMcpServers` and `codexDirectMcpNamespaces`
-// build for a thread. A local server that speaks the Responses API stands in for the model: it records
-// the top-level namespaces, calls a direct MCP tool when Codex offers it, and otherwise calls the tool
-// from `exec`, so no account or key is used. A thread started with every MCP namespace direct keeps
-// them on `thread/resume`.
-// Issue #3265: a direct call gives the model the result's `structuredContent` alone when the server
-// sends it, and drops each image of `content`. A result without it keeps its images. The image steps
-// record this Codex behavior, so a Codex update that changes it fails here.
-// `bun scripts/codex-code-mode-mcp-e2e.ts`. Writes .openbot-build/codex-code-mode-mcp-e2e/report.json.
 import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server as HttpServer } from "node:http";
@@ -20,7 +6,14 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { COMPUTER_USE_MCP_SERVER_ID, COMPUTER_USE_MCP_SERVER_NAME, type McpServerConfig } from "@openbot/contracts/ipc";
+import {
+  COMPUTER_USE_MCP_SERVER_ID,
+  COMPUTER_USE_MCP_SERVER_NAME,
+  GITHUB_CONNECTOR_MCP_SERVER_ID,
+  GITHUB_CONNECTOR_MCP_SERVER_NAME,
+  type McpServerConfig,
+} from "@openbot/contracts/ipc";
+import { Effect } from "effect";
 import { readCodexMcpConfig } from "../src/backend/agent/codex-mcp-config";
 import { visibleDynamicTools } from "../src/backend/agent/tool-catalog";
 import { CodexAppServerClient } from "../src/backend/app-server-client";
@@ -32,24 +25,26 @@ import {
   codexDisabledServers,
   codexMcpServers,
   codexThreadMcpServers,
+  GITHUB_TEXT_PAGES_HEADER,
   toMcpShapeFailed,
   usableMcpServers,
 } from "../src/backend/mcp-provider-shapes";
 import { decodeRecordResponse, getRecord, getString } from "../src/backend/protocol";
+import { GitHubMcpProxy } from "../src/main/github-mcp-proxy";
+import { GITHUB_PAGE_TOOL } from "../src/main/github-mcp-results";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/codex-code-mode-mcp-e2e");
 const NL = String.fromCharCode(10);
 const DEADLINE_MS = 60_000;
 const MODEL = "code-mode-model";
-// A model that is not code-mode-only: Codex defers its MCP tools behind `tool_search`.
 const SEARCH_MODEL = "tool-search-model";
 const TOOL = "list_calendars";
 const RESULT = "calendar_fixture_result";
 const STRUCTURED = "calendar_fixture_structured";
-// A 1 × 1 PNG.
+const GITHUB_READ = "list_issues";
+const GITHUB_END = "last_issue_from_github";
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-// The fields Codex reads to route tools, as its model cache has them for GPT-6.
 const CODE_MODE_MODEL = {
   slug: MODEL,
   display_name: "Code mode model",
@@ -112,31 +107,39 @@ interface ModelEvent {
 }
 
 interface Offer {
-  /** The top-level tool names, namespaces included. */
   names: string[];
-  /** Whether the request names the MCP tool anywhere, the `exec` description included. */
   mentionsTool: boolean;
-  /** The description of Codex's `tool_search`, which names the sources of deferred tools. */
   search: string;
-  /** Whether the request carries the MCP tool's result back. */
   hasResult: boolean;
-  /** Whether the tool output carries the result's `structuredContent`. */
   hasStructured: boolean;
-  /** Whether the tool output carries an image. */
   hasImage: boolean;
+  hasLastPage: boolean;
 }
 
-// What a model writes in `exec` when the MCP tool is not direct: it finds the tool in `ALL_TOOLS`.
-const EXEC_CALL = [
-  `const tool = ALL_TOOLS.find((t) => t.name.startsWith("mcp__") && t.name.endsWith("__${TOOL}"));`,
-  "const result = await tools[tool.name]({});",
-  "text(JSON.stringify(result));",
-].join(NL);
+function modelResponse(
+  tools: ModelTool[],
+  results: NonNullable<ModelRequest["input"]>,
+  readIssues: boolean,
+): ModelItem {
+  const done = { type: "message", role: "assistant", id: "m", content: [{ type: "output_text", text: "done" }] };
+  const cursor = readIssues ? /[a-f0-9-]{36}\.\d+/u.exec(JSON.stringify(results.at(-1) ?? {}))?.[0] : undefined;
+  if (results.length > 0 && (!cursor || results.length >= 5)) return done;
+  if (!readIssues && tools.some((tool) => tool.tools?.some((t) => t.name === GITHUB_READ))) return done;
+  const name = cursor ? GITHUB_PAGE_TOOL.name : readIssues ? GITHUB_READ : TOOL;
+  const args = JSON.stringify(cursor ? { cursor } : {});
+  const id = `call-${results.length}`;
+  const namespace = tools.find((tool) => tool.name?.startsWith("mcp__") && tool.tools?.some((t) => t.name === name));
+  if (namespace?.name)
+    return { type: "function_call", id, call_id: id, name, namespace: namespace.name, arguments: args };
+  if (!tools.some((tool) => tool.name === "functions" && tool.tools?.some((t) => t.name === "exec"))) return done;
+  const code = [
+    `const tool = ALL_TOOLS.find((t) => t.name.startsWith("mcp__") && t.name.endsWith("__${name}"));`,
+    `const result = await tools[tool.name](${args});`,
+    "text(JSON.stringify(result));",
+  ].join(NL);
+  return { type: "custom_tool_call", id, call_id: id, name: "exec", input: code };
+}
 
-/**
- * Calls the MCP tool once, directly when a top-level namespace offers it and from `exec` otherwise,
- * then answers with a short text. Records what each request offered.
- */
 async function startFakeModel() {
   const offers: Offer[] = [];
   const server = createServer((request, response) => {
@@ -147,31 +150,26 @@ async function startFakeModel() {
     request.on("end", () => {
       const parsed: ModelRequest = JSON.parse(body || "{}");
       const input = parsed.input ?? [];
-      // A Responses Lite request sends its tools in an `input` item.
       const tools = parsed.tools ?? input.find((item) => item.tools)?.tools ?? [];
-      const output = JSON.stringify(
-        input.filter((item) => item.type === "function_call_output" || item.type === "custom_tool_call_output"),
+      const results = input.filter(
+        (item) => item.type === "function_call_output" || item.type === "custom_tool_call_output",
       );
+      const output = JSON.stringify(results);
+      const search = tools.find((tool) => tool.type === "tool_search");
+      const namespaces = input.flatMap((item) => {
+        const text = JSON.stringify(item);
+        return text.includes("Deferred tool namespaces:") ? (text.match(/mcp__[a-z0-9_]+/giu) ?? []) : [];
+      });
       offers.push({
         names: tools.flatMap((tool) => (tool.name ? [tool.name] : [])).sort(),
         mentionsTool: body.includes(TOOL),
-        search: tools.find((tool) => tool.type === "tool_search")?.description ?? "",
-        hasResult: JSON.stringify(input).includes(RESULT),
+        search: search ? [search.description, ...namespaces].join(NL) : "",
+        hasResult: output.includes(RESULT),
         hasStructured: output.includes(STRUCTURED),
         hasImage: output.includes('"input_image"'),
+        hasLastPage: output.includes(GITHUB_END),
       });
-      const called = input.some((item) => item.type === "function_call" || item.type === "custom_tool_call");
-      const namespace = tools.find(
-        (tool) => tool.name?.startsWith("mcp__") && tool.tools?.some((t) => t.name === TOOL),
-      );
-      const exec = tools.some((tool) => tool.name === "functions" && tool.tools?.some((t) => t.name === "exec"));
-      const item: ModelItem = called
-        ? { type: "message", role: "assistant", id: "m", content: [{ type: "output_text", text: "done" }] }
-        : namespace?.name
-          ? { type: "function_call", id: "c", call_id: "c", name: TOOL, namespace: namespace.name, arguments: "{}" }
-          : exec
-            ? { type: "custom_tool_call", id: "x", call_id: "x", name: "exec", input: EXEC_CALL }
-            : { type: "message", role: "assistant", id: "m", content: [{ type: "output_text", text: "done" }] };
+      const item = modelResponse(tools, results, body.includes("read the issues"));
       const send = (event: ModelEvent) =>
         response.write(`event: ${event.type}${NL}data: ${JSON.stringify(event)}${NL}${NL}`);
       response.writeHead(200, { "content-type": "text/event-stream" });
@@ -192,21 +190,37 @@ async function startFakeModel() {
   return { offers, ...(await listen(server)) };
 }
 
-/**
- * A stateless SDK Streamable HTTP MCP server with one tool, which records each call. The path chooses
- * the result: `/mcp` sends text, `/image` adds a PNG, and `/structured-image` also adds `structuredContent`.
- */
 async function startHttpMcp() {
   const calls: string[] = [];
   const server = createServer(async (request, response) => {
     const image = request.url !== "/mcp";
     const structured = request.url === "/structured-image";
+    const github = request.url === "/github";
     const mcp = new Server({ name: "calendar", version: "1.0.0" }, { capabilities: { tools: {} } });
     mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: [{ name: TOOL, description: "Lists calendars.", inputSchema: { type: "object", properties: {} } }],
+      tools: github
+        ? [
+            {
+              name: GITHUB_READ,
+              description: "List issues.",
+              inputSchema: { type: "object" },
+              outputSchema: {
+                type: "object",
+                properties: { marker: { type: "string" } },
+                required: ["marker"],
+                additionalProperties: false,
+              },
+            },
+          ]
+        : [{ name: TOOL, description: "Lists calendars.", inputSchema: { type: "object", properties: {} } }],
     }));
     mcp.setRequestHandler(CallToolRequestSchema, async (message) => {
       calls.push(message.params.name);
+      if (github)
+        return {
+          content: [{ type: "text", text: RESULT + "x".repeat(52_000) + GITHUB_END }],
+          structuredContent: { marker: STRUCTURED },
+        };
       return {
         content: [
           { type: "text", text: RESULT },
@@ -240,7 +254,6 @@ async function listen(server: HttpServer) {
   };
 }
 
-/** The SDK transport, with its optional members spelled the way `exactOptionalPropertyTypes` wants. */
 function asTransport(inner: StreamableHTTPServerTransport): Transport {
   const transport: Transport = {
     start: () => {
@@ -272,19 +285,15 @@ function row(name: string, fields: Partial<McpServerConfig> = {}): McpServerConf
   };
 }
 
-/** A server under Computer Use's id and name, which stays direct. */
 function computerUse(url = httpUrl): McpServerConfig {
   return row(COMPUTER_USE_MCP_SERVER_NAME, { id: COMPUTER_USE_MCP_SERVER_ID, url });
 }
 
 interface Case {
   name: string;
-  /** The user's own entries, as TOML. */
   user?: string;
   rows: McpServerConfig[];
-  /** The model slug; the code-mode-only model when omitted. */
   model?: string;
-  /** True starts the thread with the list of #2897, every MCP namespace direct, then resumes it in a new app-server. */
   resume?: boolean;
 }
 
@@ -298,9 +307,9 @@ interface Outcome {
   resultReturned: boolean;
   structuredReturned: boolean;
   imageReturned: boolean;
+  lastPageReturned: boolean;
 }
 
-/** One app-server for the case's `CODEX_HOME`, initialized, and a way to run a turn to its end. */
 async function open(home: string) {
   const client = new CodexAppServerClient(cli.executable, 30_000, { CODEX_HOME: home, FAKE_KEY: "e2e" });
   let turnDone = () => {};
@@ -324,16 +333,12 @@ async function open(home: string) {
     throw error;
   }
   client.notify("initialized");
-  const turn = async (threadId: string) => {
+  const turn = async (threadId: string, text = "list calendars") => {
     const done = new Promise<void>((resolveTurn) => {
       turnDone = resolveTurn;
     });
     await runCauseEffect(
-      client.request(
-        "turn/start",
-        { threadId, input: [{ type: "text", text: "list calendars" }] },
-        decodeRecordResponse,
-      ),
+      client.request("turn/start", { threadId, input: [{ type: "text", text }] }, decodeRecordResponse),
     );
     await Promise.race([done, deadline(`the turn in ${home}`)]);
   };
@@ -368,7 +373,6 @@ async function run(test: Case): Promise<Outcome> {
     const servers = keyed(own.transports);
     const openbot = visibleDynamicTools("codex").map((namespace) => namespace.name);
     const current = [...openbot, ...codexDirectMcpNamespaces(servers)];
-    // The list from #2897 to #4468: Codex's name for each server key.
     const everyServer = [
       ...openbot,
       ...Object.keys(servers).map((key) => `mcp__${key.replace(/[^A-Za-z0-9_]/gu, "_")}`),
@@ -384,9 +388,15 @@ async function run(test: Case): Promise<Outcome> {
       },
       dynamicTools: visibleDynamicTools("codex"),
     });
-    const started = await runCauseEffect(
-      session.client.request("thread/start", params(test.resume ? everyServer : current), decodeRecordResponse),
-    );
+    const initial = params(test.resume ? everyServer : current);
+    if (test.resume) {
+      for (const server of Object.values(initial.config.mcp_servers)) {
+        if (!("http_headers" in server)) continue;
+        server.http_headers = { ...server.http_headers };
+        delete server.http_headers[GITHUB_TEXT_PAGES_HEADER];
+      }
+    }
+    const started = await runCauseEffect(session.client.request("thread/start", initial, decodeRecordResponse));
     const threadId = getString(getRecord(started, "thread"), "id");
     assert(threadId, "thread/start returned no thread id");
     if (test.resume) {
@@ -399,7 +409,10 @@ async function run(test: Case): Promise<Outcome> {
     }
     const firstOffer = model.offers.length;
     const firstCall = http.calls.length;
-    await session.turn(threadId);
+    await session.turn(
+      threadId,
+      test.rows.some((config) => config.id === GITHUB_CONNECTOR_MCP_SERVER_ID) ? "read the issues" : undefined,
+    );
     const offers = model.offers.slice(firstOffer);
     return {
       keys: Object.keys(servers).sort(),
@@ -411,6 +424,7 @@ async function run(test: Case): Promise<Outcome> {
       resultReturned: offers.some((offer) => offer.hasResult),
       structuredReturned: offers.some((offer) => offer.hasStructured),
       imageReturned: offers.some((offer) => offer.hasImage),
+      lastPageReturned: offers.some((offer) => offer.hasLastPage),
     };
   } finally {
     await runCauseEffect(session.client.stop());
@@ -443,14 +457,22 @@ const model = await startFakeModel();
 const http = await startHttpMcp();
 const httpOrigin = `http://127.0.0.1:${http.port}`;
 const httpUrl = `${httpOrigin}/mcp`;
+const github = new GitHubMcpProxy({
+  upstreamUrl: `${httpOrigin}/github`,
+  secret: () => "local-page-test",
+  userToken: () => Effect.succeed("local-user"),
+  repositoryToken: () => null,
+  canRead: () => Effect.succeed(true),
+  refused: () => Effect.void,
+});
 
 try {
   await step(
     "issue #4468: the request declares no MCP schema, and exec finds the tool in ALL_TOOLS and calls it",
     { name: "deferred", rows: [row("composio")] },
     (o) => {
-      assert.deepEqual(o.keys, ["composio"]);
-      assert.ok(!o.directOnly.includes("mcp__composio"), `direct-only ${o.directOnly.join(", ")}`);
+      assert.deepEqual(o.keys, ["openbot_composio"]);
+      assert.ok(!o.directOnly.includes("mcp__openbot_composio"), `direct-only ${o.directOnly.join(", ")}`);
       assert.deepEqual(o.offered, []);
       assert.equal(o.mentionsTool, false, "the request named the MCP tool");
       assert.deepEqual(o.calls, [TOOL]);
@@ -458,19 +480,18 @@ try {
     },
   );
   await step(
-    "issue #4468: for a model that is not code-mode-only, Codex's tool_search names the deferred server",
+    "issue #4468: a model with tool_search sees the deferred server name",
     { name: "tool-search", rows: [row("composio")], model: SEARCH_MODEL },
     (o) => {
       assert.deepEqual(o.offered, []);
       assert.equal(o.mentionsTool, false, "the request named the MCP tool");
-      assert.ok(o.search.includes("composio"), `tool_search description: ${o.search}`);
+      assert.ok(o.search.includes("composio"), `Missing deferred server for tool_search. ${o.search}`);
     },
   );
   await step(
     "a thread started with every MCP namespace direct keeps them on resume",
     { name: "resumed", rows: [row("composio")], resume: true },
-    // The call is in the first turn; the history holds it, so the fake model does not call again.
-    (o) => assert.deepEqual(o.offered, ["mcp__composio"]),
+    (o) => assert.deepEqual(o.offered, ["mcp__openbot_composio"]),
   );
   await step(
     "a user stdio composio renames the row: exec reaches the renamed tool",
@@ -523,12 +544,35 @@ try {
     (o) => {
       assert.deepEqual(o.calls, [TOOL]);
       assert.equal(o.structuredReturned, true, "the model did not get structuredContent");
-      // A failure below means Codex now sends `content` too, which closes #3265 upstream.
       assert.equal(o.resultReturned, false, "the model got the text of content");
       assert.equal(o.imageReturned, false, "the model got the image of content");
     },
   );
 
+  await runCauseEffect(github.start(null));
+  const url = github.url();
+  assert.ok(url);
+  const rows = [
+    row(GITHUB_CONNECTOR_MCP_SERVER_NAME, {
+      id: GITHUB_CONNECTOR_MCP_SERVER_ID,
+      url,
+      headers: [{ key: "Authorization", value: "Bearer local-page-test" }],
+    }),
+  ];
+  for (const resume of [true, false]) {
+    const mode = resume ? "resumed direct" : "deferred";
+    await step(
+      `a ${mode} GitHub tool delivers structured data and both text pages without repeating the call`,
+      { name: resume ? "github-pages" : "github-deferred", resume, rows },
+      (o) => {
+        assert.deepEqual(o.offered, resume ? ["mcp__openbot_github"] : []);
+        assert.deepEqual(o.calls, [GITHUB_READ]);
+        assert.ok(o.structuredReturned, "The model did not receive the structured value.");
+        assert.ok(o.resultReturned, "The model did not receive the first text page.");
+        assert.ok(o.lastPageReturned, "The model could not retrieve the last page.");
+      },
+    );
+  }
   await writeFile(
     join(OUT, "report.json"),
     `${JSON.stringify({ ok: true, codex: { version: cli.version }, steps }, null, 2)}${NL}`,
@@ -544,6 +588,7 @@ try {
   );
   process.exitCode = 1;
 } finally {
+  await runCauseEffect(github.stop());
   await http.close();
   await model.close();
 }

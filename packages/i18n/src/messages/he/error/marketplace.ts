@@ -50,14 +50,22 @@ export const messages = {
   "error.marketplace.templateTooLarge": "הסוכן גדול מדי לפרסום. יש לקצר את ההנחיות, המיומנויות או השגרות שלו.",
   "error.marketplace.linkInvalid": "הקישור לסוכן אינו תקין.",
   "error.marketplace.changedSinceOpened": "הסוכן השתנה אחרי שנפתח. יש לפתוח את הקישור שוב כדי לבדוק את הגרסה החדשה.",
-  "error.marketplace.skillNameConflict":
-    'כבר יש לך מיומנות מקומית אחרת בשם "{name}". יש לשנות את שמה או להסיר אותה, ואז להוסיף את הסוכן שוב.',
   "error.marketplace.avatarInvalid": "הדמות של הסוכן אינה תקינה.",
   "error.marketplace.secretInName": "יש להסיר את הסוד או כתובת האימייל מהשם לפני הפרסום.",
   "error.marketplace.secretInTitle": "יש להסיר את הסוד או כתובת האימייל מהכותרת לפני הפרסום.",
   "error.marketplace.secretInInstructions": "יש להסיר את הסוד או כתובת האימייל מההנחיות לפני הפרסום.",
   "error.marketplace.secretInRoutine": 'יש להסיר את הסוד או כתובת האימייל מהשגרה "{name}" לפני הפרסום.',
   "error.marketplace.secretInSkill": 'יש להסיר את הסוד או כתובת האימייל מהמיומנות "{name}" לפני הפרסום.',
+  "error.marketplace.savedSecretInName":
+    "מילה בשם היא סיסמה או סוד אחר ש-OpenBot שומר, או מכילה אחד כזה. יש לשנות את המילה או את הסוד, ואז לפרסם שוב.",
+  "error.marketplace.savedSecretInTitle":
+    "מילה בכותרת היא סיסמה או סוד אחר ש-OpenBot שומר, או מכילה אחד כזה. יש לשנות את המילה או את הסוד, ואז לפרסם שוב.",
+  "error.marketplace.savedSecretInInstructions":
+    "מילה בהנחיות היא סיסמה או סוד אחר ש-OpenBot שומר, או מכילה אחד כזה. יש לשנות את המילה או את הסוד, ואז לפרסם שוב.",
+  "error.marketplace.savedSecretInRoutine":
+    'מילה בשגרה "{name}" היא סיסמה או סוד אחר ש-OpenBot שומר, או מכילה אחד כזה. יש לשנות את המילה או את הסוד, ואז לפרסם שוב.',
+  "error.marketplace.savedSecretInSkill":
+    'מילה במיומנות "{name}" היא סיסמה או סוד אחר ש-OpenBot שומר, או מכילה אחד כזה. יש לשנות את המילה או את הסוד, ואז לפרסם שוב.',
   "error.marketplace.catalogLoadFailed": "לא ניתן לטעון את החנות. יש לנסות שוב.",
   "error.marketplace.templateUnreadable": "לא ניתן לקרוא את הסוכן המשותף. ייתכן שהבעלים הסיר אותו.",
 } as const satisfies PartialTranslation<typeof source>;

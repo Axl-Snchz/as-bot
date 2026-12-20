@@ -9,7 +9,7 @@ import {
   type InvitePreview,
   type JoinServerInput,
 } from "@openbot/contracts/ipc";
-import { Button, Dialog, ErrorReference, Textarea } from "@openbot/ui";
+import { ArrowRight, Button, ChevronLeft, Dialog, ErrorReference, Monitor, Server, Textarea } from "@openbot/ui";
 import { InvitePreviewCard } from "@openbot/ui/features/servers/JoinServerDialog";
 import { useText } from "@openbot/ui/text";
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from "solid-js";
@@ -26,10 +26,6 @@ interface InitialSetupProps extends SetupProviderProps {
   platform: DesktopPlatform;
   accountEmail: string;
   inviteUrl?: string;
-  /**
-   * Records the choice. An omitted model keeps the saved one while the provider stays the same;
-   * `null` clears it; the custom row names the endpoint model that new agents start on.
-   */
   onSave: (provider: AgentProviderId, model?: AgentModelId | null) => Promise<void>;
   onPreviewInvite: (input: JoinServerInput) => Promise<InvitePreview>;
   onJoinRemote: (input: JoinServerInput, provider: AgentProviderId) => Promise<void>;
@@ -39,7 +35,6 @@ interface InitialSetupProps extends SetupProviderProps {
 
 type SetupRoute = "local" | "remote";
 
-// A custom agent is added in Settings after setup, so it is not a first provider.
 const PROVIDERS: Array<{ id: AgentProviderId; name: string }> = AGENT_PROVIDERS.filter((id) => id !== "acp").map(
   (id) => ({ id, name: agentProviderName(id) }),
 );
@@ -50,18 +45,10 @@ export function InitialSetup(props: InitialSetupProps) {
   const { t, errorMessage } = useText();
   const initialInviteUrl = untrack(() => props.inviteUrl?.trim() ?? "");
   const [route, setRoute] = createSignal<SetupRoute | null>(untrack(() => (initialInviteUrl ? "remote" : null)));
-  /**
-   * The saved endpoint model, when the saved choice is the custom row. The state is the one saved
-   * when the screen opened; the endpoint list can load later.
-   */
   const savedState = untrack(() => props.state);
   const savedEndpointModel = createMemo(() =>
     savedCustomModel(savedState.preferredProvider, savedState.preferredModel, props.customProviders),
   );
-  /**
-   * Stays true once the saved model is known to be an endpoint's. A removal of that endpoint then
-   * empties `savedEndpointModel`, but the save must still clear the model.
-   */
   let savedModelIsEndpoint = false;
   createEffect(savedEndpointModel, (model) => {
     if (model) savedModelIsEndpoint = true;
@@ -73,7 +60,6 @@ export function InitialSetup(props: InitialSetupProps) {
   const selectedProvider = providers.selectedProvider;
   const setError = providers.setError;
   const error = providers.error;
-  /** The screen sits on the dialog layer, so the row menus mount in it rather than behind it. */
   const [dialogElement, setDialogElement] = createSignal<HTMLElement | undefined>();
   const [saving, setSaving] = createSignal(false);
   const [inviteUrl, setInviteUrl] = createSignal(initialInviteUrl);
@@ -104,8 +90,6 @@ export function InitialSetup(props: InitialSetupProps) {
     setSaving(true);
     setError("");
     try {
-      // The custom row names its model. A built-in row keeps the saved model, unless the saved
-      // model was the custom row's: the user chose another row, so that model must go.
       await props.onSave(
         provider,
         providers.customSelected() ? providers.customModel() : savedModelIsEndpoint ? null : undefined,
@@ -154,7 +138,6 @@ export function InitialSetup(props: InitialSetupProps) {
     return [before, after] as const;
   };
 
-  /** "ChatGPT, Claude, or Grok", built from the registry so a new provider joins the sentence. */
   function providerSentence(): string {
     const names = PROVIDERS.map((provider) => provider.name);
     const last = names[names.length - 1];
@@ -199,9 +182,7 @@ export function InitialSetup(props: InitialSetupProps) {
                     setRoute(null);
                   }}
                 >
-                  <svg viewBox="0 0 20 20" aria-hidden="true">
-                    <path d="m12.5 4.5-5 5 5 5" />
-                  </svg>
+                  <ChevronLeft />
                 </Button>
               </Show>
               <span class="initial-setup-account">
@@ -233,11 +214,9 @@ export function InitialSetup(props: InitialSetupProps) {
               <li>
                 <Button variant="ghost" type="button" class="setup-route-button" onClick={() => chooseRoute("local")}>
                   <span class="setup-route-icon setup-route-icon-local" aria-hidden="true">
-                    <svg viewBox="0 0 24 24">
+                    <Monitor>
                       <title>{t("onboarding.setup.localIcon")}</title>
-                      <rect x="3" y="4" width="18" height="13" rx="2.5" />
-                      <path d="M8 21h8M12 17v4" />
-                    </svg>
+                    </Monitor>
                     <i />
                   </span>
                   <span class="setup-route-copy">
@@ -250,12 +229,9 @@ export function InitialSetup(props: InitialSetupProps) {
               <li>
                 <Button variant="ghost" type="button" class="setup-route-button" onClick={() => chooseRoute("remote")}>
                   <span class="setup-route-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24">
+                    <Server>
                       <title>{t("onboarding.setup.remoteIcon")}</title>
-                      <rect x="3" y="3" width="18" height="7" rx="2.5" />
-                      <rect x="3" y="14" width="18" height="7" rx="2.5" />
-                      <path d="M7 6.5h.01M7 17.5h.01" />
-                    </svg>
+                    </Server>
                     <i />
                   </span>
                   <span class="setup-route-copy">
@@ -373,7 +349,7 @@ export function InitialSetup(props: InitialSetupProps) {
                       ? t("onboarding.setup.continueWith", {
                           provider: providers.customSelected()
                             ? t("provider.custom.name")
-                            : providerName(selectedProvider()),
+                            : providers.providerName(selectedProvider()),
                         })
                       : t("onboarding.setup.chooseProvider")}
               </Button>
@@ -386,13 +362,5 @@ export function InitialSetup(props: InitialSetupProps) {
 }
 
 function RouteArrow() {
-  return (
-    <svg class="setup-route-arrow ui-glyph-20" viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M4 10h11M11 6l4 4-4 4" />
-    </svg>
-  );
-}
-
-function providerName(provider: AgentProviderId | null): string {
-  return provider === null ? agentProviderName("codex") : agentProviderName(provider);
+  return <ArrowRight class="setup-route-arrow" />;
 }

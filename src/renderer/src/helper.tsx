@@ -1,18 +1,20 @@
 import { installPointerFocusGuard } from "@openbot/ui/pointer-focus";
 import { render } from "@solidjs/web";
 import { syncAppearance } from "./appearance-choice";
+import "./dev-worktree";
 import { AgentDockSurface } from "./features/agent-dock/AgentDockSurface";
 import { BrowserDockSurface } from "./features/browser/BrowserDockSurface";
 import { ComputerUseHighlightSurface } from "./features/computer-use/ComputerUseHighlightSurface";
+import { ComputerUsePermissionGuide } from "./features/computer-use/ComputerUsePermissionGuide";
 import { ComputerUsePermissionHelp, permissionFromQuery } from "./features/computer-use/ComputerUsePermissionHelp";
+import { ChatChartProvider } from "./features/conversation/chat-chart";
 import { DynamicIslandSurface } from "./features/dynamic-island/DynamicIslandSurface";
+import { ScreenAskSurface } from "./features/screen-ask/ScreenAskSurface";
 import { I18nProvider } from "./i18n-context";
 import { syncLogoColor } from "./logo-color";
+import { markSoftwareRendering } from "./software-rendering";
 import "./styles.css";
 
-// The helper windows have an entry of their own, so they do not load `App`. There is one Dynamic
-// Island window for each display, and with `App` each one used twice the memory. The browser dock
-// overlay is a view of the main window, not a window, but it has no `App` either.
 const root = document.getElementById("root");
 
 if (!root) {
@@ -20,18 +22,13 @@ if (!root) {
 }
 
 installPointerFocusGuard();
+markSoftwareRendering();
 
 const query = new URLSearchParams(window.location.search);
 const surface = query.get("surface");
-// The surface styles size the page by this attribute. A `:has()` rule on the page root would restyle the
-// whole page on each change, and the main window loads the same styles.
 if (surface) document.documentElement.dataset.surface = surface;
-// The Dynamic Island imitates the camera housing, so it stays dark in the light theme.
-if (surface !== "dynamic-island") syncAppearance();
+if (surface !== "dynamic-island") syncAppearance({ sweep: false });
 syncLogoColor();
-// The helper windows are not inside `App`, so each gets the language setting of its own. They use
-// the same preload and the same trusted-origin IPC gate as the main window, and main already sends
-// every language change to every window.
 render(() => {
   if (surface === "dynamic-island")
     return (
@@ -45,10 +42,10 @@ render(() => {
         <BrowserDockSurface />
       </I18nProvider>
     );
-  if (surface === "agent-dock")
+  if (surface === "agent-dock" || surface === "screen-ask")
     return (
       <I18nProvider waitForLanguage>
-        <AgentDockSurface />
+        <ChatChartProvider>{surface === "screen-ask" ? <ScreenAskSurface /> : <AgentDockSurface />}</ChatChartProvider>
       </I18nProvider>
     );
   if (surface === "computer-use-highlight")
@@ -57,12 +54,14 @@ render(() => {
         <ComputerUseHighlightSurface />
       </I18nProvider>
     );
+  if (surface === "computer-use-permission-guide") return <ComputerUsePermissionGuide />;
   if (surface === "computer-use-permission-help")
     return (
       <I18nProvider waitForLanguage>
         <ComputerUsePermissionHelp
           permission={permissionFromQuery(window.location.search)}
           sunshine={query.get("application") === "sunshine"}
+          screenAsk={query.get("application") === "screen-ask"}
         />
       </I18nProvider>
     );

@@ -18,7 +18,7 @@ export const messages = {
   "mobile.onboarding.server.invitationBody": "הצטרפות לשרת ששיתפו איתך.",
   "mobile.onboarding.server.computerTitle": "חיבור המחשב שלך",
   "mobile.onboarding.server.computerSteps":
-    "יש להתנתק בטלפון הזה. לאחר מכן יש לפתוח את OpenBot במחשב, לעבור אל הגדרות ← Mobile Connect, לבחור Generate QR code ולסרוק אותו בטלפון הזה.",
+    "יש להתנתק בטלפון הזה. לאחר מכן יש לפתוח את OpenBot במחשב, לעבור אל הגדרות ← Mobile Connect, לבחור באפשרות הוספת טלפון ← כן, התחברות, ולסרוק את הקוד בטלפון הזה.",
   "mobile.onboarding.server.signOut": "התנתקות",
   "mobile.onboarding.server.connecting": "מתחבר אל {name}…",
   "mobile.onboarding.agent.title": "בחירת הסוכן הראשון",
@@ -62,6 +62,7 @@ export const messages = {
   "mobile.onboarding.task.creating": "יוצר…",
   "mobile.onboarding.task.withoutTask": "יצירה ללא משימה",
   "mobile.onboarding.task.failed": "לא ניתן היה ליצור את הסוכן. יש לנסות שוב.",
+  "mobile.onboarding.task.sendFailed": "המשימה הראשונה לא נשלחה. יש לשלוח אותה בצ׳אט.",
   "mobile.onboarding.idea.builder1": "בנה אפליקציית אינטרנט קטנה לרשימת משימות.",
   "mobile.onboarding.idea.builder2": "הסבר איך עובדים ענפים ב-Git, עם דוגמאות.",
   "mobile.onboarding.idea.builder3": "כתוב סקריפט שממיין את התמונות שלי לפי תאריך.",

@@ -1,59 +1,104 @@
 import { DEFAULT_TEAM_MEMBER_LIMIT } from "@openbot/contracts/input-limits";
 import { WAKE_RECONNECT_STATES } from "@openbot/team-client/hosted-server-wake";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { Typography } from "heroui-native";
-import type { LucideIcon } from "lucide-react-native";
-import AppWindow from "lucide-react-native/icons/app-window";
-import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
-import Blocks from "lucide-react-native/icons/blocks";
-import Brain from "lucide-react-native/icons/brain";
-import Clock from "lucide-react-native/icons/clock";
-import Download from "lucide-react-native/icons/download";
-import Earth from "lucide-react-native/icons/earth";
-import Fingerprint from "lucide-react-native/icons/fingerprint-pattern";
-import HardDrive from "lucide-react-native/icons/hard-drive";
-import KeyRound from "lucide-react-native/icons/key-round";
-import RefreshCcw from "lucide-react-native/icons/refresh-ccw";
-import RefreshCw from "lucide-react-native/icons/refresh-cw";
-import RotateCcw from "lucide-react-native/icons/rotate-ccw";
-import RotateCcwClock from "lucide-react-native/icons/rotate-ccw-clock";
-import RotateCcwKey from "lucide-react-native/icons/rotate-ccw-key";
-import ShieldCheck from "lucide-react-native/icons/shield-check";
-import Sparkles from "lucide-react-native/icons/sparkles";
-import UserRound from "lucide-react-native/icons/user-round";
-import UsersRound from "lucide-react-native/icons/users-round";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Alert } from "react-native";
-import { useUniwind } from "uniwind";
+import { View } from "react-native";
+import { showFailureAlert } from "@/features/analytics/failure-reports";
 import { confirmOwner } from "@/features/app-lock/model/app-lock";
-import { useMobileSession, useQueryScope } from "@/features/auth/context/mobile-session-context";
+import { useMobileSession } from "@/features/auth/context/mobile-session-context";
 import { hostedServerCalls } from "@/features/servers/api/hosted-servers";
+import { ServerAgentDefaultsSections } from "@/features/servers/components/server-agent-defaults-sections";
+import {
+  ServerBrowsingMemoryRow,
+  ServerMediaApprovalCreditsRow,
+  ServerMemoryLimitRow,
+  ServerMemoryReviewRow,
+  ServerPersonalityRow,
+  ServerRemoteChatContentRow,
+  ServerSkillLearningRow,
+} from "@/features/servers/components/server-learning-rows";
+import { ServerSharedInstructionsRow } from "@/features/servers/components/server-shared-instructions";
+import {
+  ServerAgentLimitRow,
+  ServerAgentTaskLimitRow,
+  ServerTurnLimitRow,
+} from "@/features/servers/components/server-turn-limits-rows";
+import { ServerVoiceModelRow } from "@/features/servers/components/server-voice-model-row";
 import { TrailingValue } from "@/features/servers/components/trailing-value";
-import { SERVER_ROLE_LABEL_KEYS } from "@/features/servers/model/server-role";
 import { canRestartServer } from "@/features/servers/model/server-settings-access";
 import { timeZoneLabel } from "@/features/servers/model/time-zones";
+import { googleAppsMonthView, useGoogleAppsUsage } from "@/features/servers/model/use-google-apps-usage";
 import { useLockedAction } from "@/features/servers/model/use-locked-action";
 import { useServerBrowserProfiles } from "@/features/servers/model/use-server-browser-profiles";
-import { useMcpServerList } from "@/features/servers/model/use-server-mcp";
 import { useServerProviders } from "@/features/servers/model/use-server-providers";
+import { signalLatencyTone, useServerSignalHome } from "@/features/servers/model/use-server-signal-home";
 import { useServerSites } from "@/features/servers/model/use-server-sites";
 import { useServerTimezone } from "@/features/servers/model/use-server-timezone";
 import { updateAvailable, useServerUpdate } from "@/features/servers/model/use-server-update";
 import { SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
-import { SettingsPicker } from "@/features/settings/components/settings-controls";
 import { RowIcon } from "@/features/settings/components/settings-row-icon";
-import { useMobileWorkspace, useMobileWorkspaceActions } from "@/features/workspace/context/mobile-workspace-context";
-import { queryKeys } from "@/features/workspace/model/query-keys";
-import type { MobileServer } from "@/features/workspace/model/workspace-types";
+import {
+  useMobileWorkspaceActions,
+  useMobileWorkspaceSelector,
+} from "@/features/workspace/context/mobile-workspace-context";
+import { serverRowShown, serverRowState } from "@/features/workspace/model/server-row-state";
+import { showsOnline } from "@/features/workspace/model/server-status";
+import type { MobileServer, ServerChecks } from "@/features/workspace/model/workspace-types";
+import { RetryLine } from "@/shared/components/states/state-views";
 import { haptics } from "@/shared/lib/haptics";
+import { showConfirmSheet } from "@/shared/lib/state-feedback";
 import { currentText, useText } from "@/shared/lib/text";
+import {
+  AppWindow,
+  ArrowLeftRight,
+  Bot,
+  Clock,
+  Download,
+  Earth,
+  Fingerprint,
+  HardDrive,
+  KeyRound,
+  LayoutGrid,
+  type OpenBotIcon,
+  RadioTower,
+  RefreshCcw,
+  RefreshCw,
+  RotateCcw,
+  RotateCcwClock,
+  RotateCcwKey,
+  ShieldCheck,
+  Sparkles,
+  UsersRound,
+} from "@/shared/ui/icons";
 
-function LinkRow({ label, icon, pathname, serverId, trailing }: LinkRowProps) {
+type ServerFlag = {
+  [Key in keyof ServerChecks]: ServerChecks[Key] extends (serverId: string) => boolean ? Key : never;
+}[keyof ServerChecks];
+
+function useServerFlag(serverId: string, flag: ServerFlag): boolean {
+  return useMobileWorkspaceSelector((workspace) => workspace[flag](serverId));
+}
+
+function useServerRowShown(serverId: string, flag: ServerFlag): boolean {
+  return useMobileWorkspaceSelector((workspace) =>
+    serverRowShown(workspace, serverId, (checks) => checks[flag](serverId)),
+  );
+}
+
+function useServerOnline(serverId: string): boolean {
+  return useMobileWorkspaceSelector((workspace) =>
+    showsOnline(workspace.servers.find((server) => server.id === serverId)),
+  );
+}
+
+function LinkRow({ label, icon, pathname, serverId, trailing, availableOffline = false }: LinkRowProps) {
+  const online = useServerOnline(serverId);
   return (
     <SettingsRow
       leading={<RowIcon icon={icon} />}
       trailing={trailing}
+      disabled={!online && !availableOffline}
       onPress={() => router.push({ pathname, params: { serverId } })}
     >
       <Typography.Paragraph>{label}</Typography.Paragraph>
@@ -63,10 +108,11 @@ function LinkRow({ label, icon, pathname, serverId, trailing }: LinkRowProps) {
 
 interface LinkRowProps {
   label: string;
-  icon: LucideIcon;
+  icon: OpenBotIcon;
   pathname:
     | "/server-settings/members"
     | "/server-settings/roles"
+    | "/server-settings/openbot-mcp"
     | "/server-settings/audit"
     | "/server-settings/vault"
     | "/server-settings/storage"
@@ -74,31 +120,21 @@ interface LinkRowProps {
     | "/server-settings/transfer";
   serverId: string;
   trailing?: ReactNode;
+  availableOffline?: boolean;
 }
 
-/** The role of this member, the members, and the roles and the audit log for a role that the host serves them to. */
 export function ServerPeopleSection({ server }: { server: MobileServer }) {
   const { t } = useText();
-  const { memberCountByServer, canManageServerRoles, canReadServerAudit } = useMobileWorkspace();
-  const memberCount = memberCountByServer[server.id];
+  const incoming = useServerRowShown(server.id, "canManageOpenBotMcp");
+  const memberCount = useMobileWorkspaceSelector((workspace) => workspace.memberCountByServer[server.id]);
   return (
     <SettingsSection title={t("mobile.server.settings.peopleSection")}>
-      <SettingsRow
-        disclosure={false}
-        leading={<RowIcon icon={UserRound} />}
-        trailing={
-          <Typography.Paragraph className="text-grouped-secondary">
-            {t(SERVER_ROLE_LABEL_KEYS[server.role])}
-          </Typography.Paragraph>
-        }
-      >
-        <Typography.Paragraph>{t("mobile.server.settings.yourRole")}</Typography.Paragraph>
-      </SettingsRow>
       <LinkRow
         label={t("mobile.server.settings.members")}
         icon={UsersRound}
         pathname="/server-settings/members"
         serverId={server.id}
+        availableOffline
         trailing={
           memberCount === undefined ? undefined : (
             <TrailingValue
@@ -110,144 +146,137 @@ export function ServerPeopleSection({ server }: { server: MobileServer }) {
           )
         }
       />
-      {canManageServerRoles(server.id) ? (
+      <LinkRow
+        label={t("mobile.server.route.roles")}
+        icon={ShieldCheck}
+        pathname="/server-settings/roles"
+        serverId={server.id}
+      />
+      {incoming ? (
         <LinkRow
-          label={t("mobile.server.route.roles")}
-          icon={ShieldCheck}
-          pathname="/server-settings/roles"
+          label={t("mobile.server.incomingMcp.title")}
+          icon={AppWindow}
+          pathname="/server-settings/openbot-mcp"
           serverId={server.id}
         />
       ) : null}
-      {canReadServerAudit(server.id) ? (
-        <LinkRow
-          label={t("mobile.server.route.audit")}
-          icon={RotateCcwClock}
-          pathname="/server-settings/audit"
-          serverId={server.id}
-        />
-      ) : null}
+      <LinkRow
+        label={t("mobile.server.route.audit")}
+        icon={RotateCcwClock}
+        pathname="/server-settings/audit"
+        serverId={server.id}
+      />
     </SettingsSection>
   );
 }
 
-/**
- * The AI providers and MCP servers of the computer that runs the server. Its connectors are apps of the
- * Marketplace, as on the desktop.
- */
 export function ServerAiSection({ serverId }: { serverId: string }) {
   const { t } = useText();
-  const { canManageProviders, canManageMcpServers } = useMobileWorkspace();
-  if (!canManageProviders(serverId) && !canManageMcpServers(serverId)) return null;
   return (
     <SettingsSection title={t("mobile.server.settings.aiSection")}>
-      {canManageProviders(serverId) ? <ServerProvidersRow serverId={serverId} /> : null}
-      {canManageMcpServers(serverId) ? <ServerMcpRow serverId={serverId} /> : null}
+      <ServerProvidersRow serverId={serverId} />
+      <ServerGoogleAppsRow serverId={serverId} />
     </SettingsSection>
   );
 }
 
-/** The data that the server keeps, and the moves of agents and servers into and out of it. */
 export function ServerDataSections({ serverId }: { serverId: string }) {
   const { t } = useText();
-  const {
-    canManageVault,
-    canManageBrowserProfiles,
-    canViewHostedSites,
-    canReadServerStorage,
-    canImportAgents,
-    canTransferServer,
-  } = useMobileWorkspace();
   return (
     <>
-      {canManageVault(serverId) ||
-      canManageBrowserProfiles(serverId) ||
-      canViewHostedSites(serverId) ||
-      canReadServerStorage(serverId) ? (
-        <SettingsSection title={t("mobile.server.settings.dataSection")}>
-          {canManageVault(serverId) ? (
-            <LinkRow
-              label={t("mobile.server.settings.vault")}
-              icon={KeyRound}
-              pathname="/server-settings/vault"
-              serverId={serverId}
-            />
-          ) : null}
-          {canManageBrowserProfiles(serverId) ? <ServerBrowserProfilesRow serverId={serverId} /> : null}
-          {canViewHostedSites(serverId) ? <ServerSitesRow serverId={serverId} /> : null}
-          {canReadServerStorage(serverId) ? (
-            <LinkRow
-              label={t("mobile.server.settings.storage")}
-              icon={HardDrive}
-              pathname="/server-settings/storage"
-              serverId={serverId}
-            />
-          ) : null}
-        </SettingsSection>
-      ) : null}
-      {canImportAgents(serverId) || canTransferServer(serverId) ? (
-        <SettingsSection title={t("mobile.server.settings.moveSection")}>
-          {canImportAgents(serverId) ? (
-            <LinkRow
-              label={t("mobile.server.settings.importAgents")}
-              icon={Download}
-              pathname="/server-settings/import"
-              serverId={serverId}
-            />
-          ) : null}
-          {canTransferServer(serverId) ? (
-            <LinkRow
-              label={t("mobile.server.settings.transfer")}
-              icon={ArrowLeftRight}
-              pathname="/server-settings/transfer"
-              serverId={serverId}
-            />
-          ) : null}
-        </SettingsSection>
-      ) : null}
+      <SettingsSection title={t("mobile.server.settings.dataSection")}>
+        <LinkRow
+          label={t("mobile.server.settings.vault")}
+          icon={KeyRound}
+          pathname="/server-settings/vault"
+          serverId={serverId}
+        />
+        <ServerBrowserProfilesRow serverId={serverId} />
+        <ServerSitesRow serverId={serverId} />
+        <LinkRow
+          label={t("mobile.server.settings.storage")}
+          icon={HardDrive}
+          pathname="/server-settings/storage"
+          serverId={serverId}
+        />
+      </SettingsSection>
+      <SettingsSection title={t("mobile.server.settings.moveSection")}>
+        <LinkRow
+          label={t("mobile.server.settings.importAgents")}
+          icon={Download}
+          pathname="/server-settings/import"
+          serverId={serverId}
+        />
+        <LinkRow
+          label={t("mobile.server.settings.transfer")}
+          icon={ArrowLeftRight}
+          pathname="/server-settings/transfer"
+          serverId={serverId}
+        />
+      </SettingsSection>
     </>
   );
 }
 
-/** The refresh and restart actions. */
 export function ServerConnectionSection({
   server,
   hostedServerIds,
+  children,
 }: {
   server: MobileServer;
   hostedServerIds: ReadonlySet<string> | null;
+  children?: ReactNode;
 }) {
   const { t } = useText();
   const serverId = server.id;
-  const { refreshServer, hostedServerStarting } = useMobileWorkspace();
+  const { reconnectServer, hostedServerStarting, restartServerItself } = useMobileWorkspaceActions();
+  const restartsItself = useServerRowShown(serverId, "canRestartServerItself");
+  const online = useServerOnline(serverId);
   const { session } = useMobileSession();
   const action = useLockedAction();
-  const { busy, error } = action;
+  const { busy } = action;
   const [restarting, setRestarting] = useState(false);
   const [restarted, setRestarted] = useState<string | null>(null);
-  function perform(operation: () => Promise<void>, failure?: (error: unknown) => string) {
+  const hosted = canRestartServer(server, hostedServerIds);
+  const selfHosted = !hosted && restartsItself;
+  function perform(operation: () => Promise<void>, failure: (error: unknown) => null) {
     setRestarted(null);
     return action.perform(operation, failure);
   }
   return (
-    <SettingsSection footer={error ?? restarted}>
+    <SettingsSection title={t("mobile.server.settings.manageSection")}>
       <SettingsRow
         leading={<RowIcon icon={RefreshCcw} tone="accent" />}
         disclosure={false}
         disabled={busy}
-        onPress={() => void perform(() => refreshServer(serverId))}
+        onPress={() =>
+          void perform(
+            () => reconnectServer(serverId),
+            (caught) => {
+              const text = currentText();
+              showFailureAlert(
+                caught,
+                "team",
+                text.t("mobile.server.settings.refreshFailedTitle"),
+                text.errorMessage(caught, text.t("mobile.server.settings.updateFailed")),
+              );
+              return null;
+            },
+          )
+        }
       >
         <Typography.Paragraph className="text-accent">
           {busy && !restarting ? t("mobile.server.settings.refreshing") : t("mobile.server.settings.refresh")}
         </Typography.Paragraph>
       </SettingsRow>
-      {canRestartServer(server, hostedServerIds) ? (
-        // The account server stops the hosted server and starts it again. The app connects again after it.
+      {hosted || selfHosted ? (
         <SettingsRow
           leading={<RowIcon icon={RotateCcw} tone="accent" />}
           disclosure={false}
-          disabled={busy}
+          description={restarted ?? undefined}
+          disabled={busy || (selfHosted && !online)}
           onPress={() =>
-            Alert.alert(
+            showConfirmSheet(
               t("mobile.server.settings.restartTitle", { name: server.name }),
               t("mobile.server.settings.restartBody"),
               [
@@ -257,21 +286,28 @@ export function ServerConnectionSection({
                   onPress: () =>
                     void perform(
                       async () => {
-                        if (!session) throw new Error(currentText().t("mobile.server.hosted.restartFailed"));
                         setRestarting(true);
                         try {
-                          const hosted = await hostedServerCalls(session).restart(serverId);
-                          // The connection drops when the server stops. The app connects again, as after a wake.
-                          if (WAKE_RECONNECT_STATES.has(hosted.state)) hostedServerStarting(serverId);
+                          if (selfHosted) await restartServerItself(serverId);
+                          else {
+                            if (!session) throw new Error(currentText().t("mobile.server.hosted.restartFailed"));
+                            const restart = await hostedServerCalls(session).restart(serverId);
+                            if (WAKE_RECONNECT_STATES.has(restart.state)) hostedServerStarting(serverId);
+                          }
                         } finally {
                           setRestarting(false);
                         }
                         setRestarted(currentText().t("mobile.server.settings.restarted", { name: server.name }));
                       },
-                      // The account server explains a refusal, such as a server that cannot restart now.
                       (caught) => {
                         const text = currentText();
-                        return text.errorMessage(caught, text.t("mobile.server.hosted.restartFailed"));
+                        showFailureAlert(
+                          caught,
+                          "maintenance",
+                          text.t("mobile.server.settings.restartFailedTitle", { name: server.name }),
+                          text.errorMessage(caught, text.t("mobile.server.hosted.restartFailed")),
+                        );
+                        return null;
                       },
                     ),
                 },
@@ -284,74 +320,51 @@ export function ServerConnectionSection({
           </Typography.Paragraph>
         </SettingsRow>
       ) : null}
+      {children}
     </SettingsSection>
   );
 }
 
-/**
- * The OpenBot update of the host, and the server timezone and the memories per agent, for an owner or
- * admin of a host that serves them. The host checks the role and the value again.
- */
-export function ServerGeneralSection({ serverId }: { serverId: string }) {
-  const { t, errorMessage } = useText();
-  const { theme } = useUniwind();
-  const queryScope = useQueryScope();
-  const queryClient = useQueryClient();
-  const { canManageAgentMemoryLimit } = useMobileWorkspace();
-  const { loadAgentMemoryLimit, setAgentMemoryLimit } = useMobileWorkspaceActions();
-  const timezone = useServerTimezone(serverId);
-  const update = useServerUpdate(serverId, { poll: false });
-  const updateShown = Boolean(update.access || update.query.data);
-  const memoryLimitKey = queryKeys.agentMemoryLimit(queryScope, serverId);
-  const memoryLimitAvailable = canManageAgentMemoryLimit(serverId);
-  const memoryLimit = useQuery({
-    queryKey: memoryLimitKey,
-    enabled: memoryLimitAvailable,
-    retry: false,
-    staleTime: 0,
-    gcTime: 0,
-    queryFn: () => loadAgentMemoryLimit(serverId),
-  });
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (!updateShown && !timezone.available && !memoryLimitAvailable) return null;
-  const zone = timezone.query.data;
-  const limit = memoryLimit.data;
-
-  function chooseLimit(next: number) {
-    if (saving || next === limit?.limit) return;
-    void haptics.selection();
-    setSaving(true);
-    setError(null);
-    setAgentMemoryLimit(next, serverId)
-      .then(async (saved) => {
-        await queryClient.cancelQueries({ queryKey: memoryLimitKey, exact: true });
-        queryClient.setQueryData(memoryLimitKey, saved);
-        void haptics.notification("success");
-      })
-      .catch((cause: unknown) => {
-        void haptics.notification("error");
-        setError(errorMessage(cause, t("mobile.server.settings.memoryLimitSaveFailed")));
-      })
-      .finally(() => setSaving(false));
-  }
-
+export function permitsAgentSettings(checks: ServerChecks, serverId: string): boolean {
   return (
-    <SettingsSection
-      title={t("mobile.server.settings.serverSection")}
-      footer={
-        error ??
-        (memoryLimit.isError
-          ? errorMessage(memoryLimit.error, t("mobile.server.settings.memoryLimitLoadFailed"))
-          : timezone.query.isError
-            ? errorMessage(timezone.query.error, t("mobile.server.settings.timezoneLoadFailed"))
-            : memoryLimitAvailable
-              ? t("mobile.server.settings.memoryLimitDescription")
-              : undefined)
-      }
-    >
-      {updateShown ? <ServerUpdatesRow serverId={serverId} update={update} /> : null}
-      {timezone.available ? (
+    checks.canManageServerTurnLimits(serverId) ||
+    checks.canManageServerAgentLimit(serverId) ||
+    checks.canManageServerPersonality(serverId) ||
+    checks.canManageServerSharedInstructions(serverId) ||
+    checks.canManageAgentMemoryLimit(serverId) ||
+    checks.canManageMemoryReview(serverId) ||
+    checks.canManageSkillLearning(serverId) ||
+    checks.canManageBrowsingMemory(serverId) ||
+    checks.canManageRemoteChatContent(serverId) ||
+    checks.canManageMediaApprovalCredits(serverId) ||
+    checks.canManageServerVoiceModel(serverId) ||
+    checks.canManageAgentDefaults(serverId)
+  );
+}
+
+export function useAgentSettingsAvailable(serverId: string): boolean {
+  return useMobileWorkspaceSelector((workspace) => permitsAgentSettings(workspace, serverId));
+}
+
+export function ServerGeneralSection({ serverId }: { serverId: string }) {
+  const { t, errorMessage, format } = useText();
+  const timezone = useServerTimezone(serverId);
+  const signalHome = useServerSignalHome(serverId);
+  const update = useServerUpdate(serverId, { poll: false });
+  const signalHomes = signalHome.query.data;
+  const signalHomePending = signalHome.served && !signalHome.query.isError && signalHomes === undefined;
+  const signalHomeKnown = useServerRowShown(serverId, "servesServerSignalHome");
+  const signalHomeShown =
+    signalHome.served || signalHomeKnown || signalHome.query.isError || (signalHomes?.homes.length ?? 0) > 1;
+  const signalHomeInUse = signalHome.served
+    ? signalHomes?.homes.find((home) => home.id === signalHomes.current)
+    : undefined;
+  const zone = timezone.query.data;
+  const offline = !useServerOnline(serverId);
+  return (
+    <View className="gap-2">
+      <SettingsSection title={t("mobile.server.settings.serverSection")}>
+        <ServerUpdatesRow serverId={serverId} update={update} />
         <SettingsRow
           leading={<RowIcon icon={Clock} />}
           trailing={
@@ -361,60 +374,142 @@ export function ServerGeneralSection({ serverId }: { serverId: string }) {
               />
             ) : undefined
           }
-          disabled={!zone}
+          disabled={offline}
           onPress={() => router.push({ pathname: "/server-settings/timezone", params: { serverId } })}
         >
           <Typography.Paragraph>{t("mobile.server.settings.timezone")}</Typography.Paragraph>
         </SettingsRow>
-      ) : null}
-      {memoryLimitAvailable ? (
+        {signalHomeShown ? (
+          <SettingsRow
+            leading={<RowIcon icon={RadioTower} />}
+            disabled={offline || signalHomePending}
+            trailing={
+              signalHomePending ? (
+                <TrailingValue value={t("mobile.server.settings.signalHomeLatency", { latency: format.number(0) })} />
+              ) : signalHomeInUse ? (
+                <TrailingValue
+                  tone={signalLatencyTone(signalHomeInUse.latencyMs)}
+                  value={
+                    signalHomeInUse.latencyMs === null
+                      ? t("mobile.server.settings.signalHomeNoAnswer")
+                      : t("mobile.server.settings.signalHomeLatency", {
+                          latency: format.number(signalHomeInUse.latencyMs),
+                        })
+                  }
+                />
+              ) : undefined
+            }
+            onPress={() => router.push({ pathname: "/server-settings/signal-home", params: { serverId } })}
+          >
+            <Typography.Paragraph>{t("mobile.server.route.signalHome")}</Typography.Paragraph>
+          </SettingsRow>
+        ) : null}
         <SettingsRow
-          leading={<RowIcon icon={Brain} />}
-          disclosure={false}
-          trailing={
-            limit ? (
-              <SettingsPicker
-                value={limit.limit}
-                // A host that no longer permits its saved value still shows it.
-                options={(limit.choices.includes(limit.limit) ? limit.choices : [limit.limit, ...limit.choices]).map(
-                  (choice) => ({ value: choice, label: String(choice) }),
-                )}
-                enabled={!saving}
-                dark={theme === "dark"}
-                label={t("mobile.server.settings.memoryLimit")}
-                onChange={chooseLimit}
-              />
-            ) : null
-          }
+          leading={<RowIcon icon={Bot} />}
+          disabled={offline}
+          onPress={() => router.push({ pathname: "/server-settings/agents", params: { serverId } })}
         >
-          <Typography.Paragraph>{t("mobile.server.settings.memoryLimit")}</Typography.Paragraph>
+          <Typography.Paragraph>{t("mobile.server.route.agents")}</Typography.Paragraph>
         </SettingsRow>
+      </SettingsSection>
+      {timezone.query.isError ? (
+        <View className="px-4">
+          <RetryLine
+            message={errorMessage(timezone.query.error, t("mobile.server.settings.timezoneLoadFailed"))}
+            retrying={timezone.query.isFetching}
+            onRetry={() => void timezone.query.refetch()}
+          />
+        </View>
       ) : null}
-    </SettingsSection>
+    </View>
   );
 }
 
-/**
- * The server key. Every member sees when the host last changed it. The owner can change it on a host
- * that serves `host-key-rotation-v1`: the host signs a handover with the current and the new key, and
- * this app trusts the new key only when the server list brings that handover. The host checks the
- * role again; the app lock, when it is on, confirms the owner first.
- */
-export function ServerKeySettings({ server }: { server: MobileServer }) {
-  const { t, format } = useText();
-  const { canRotateServerKey } = useMobileWorkspace();
-  const { rotateServerKey, reloadServerList } = useMobileWorkspaceActions();
-  const locked = useRef(false);
-  const [changing, setChanging] = useState(false);
-  const [newKey, setNewKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const canRotate = canRotateServerKey(server.id);
-  // A change from another device arrives with the server list. Read it once when the page opens.
+export function ServerAgentsSection({ serverId }: { serverId: string }) {
+  const turnLimits = useServerFlag(serverId, "canManageServerTurnLimits");
+  const agentLimit = useServerFlag(serverId, "canManageServerAgentLimit");
+  const personality = useServerFlag(serverId, "canManageServerPersonality");
+  const sharedInstructions = useServerFlag(serverId, "canManageServerSharedInstructions");
+  const memoryLimit = useServerFlag(serverId, "canManageAgentMemoryLimit");
+  const memoryReview = useServerFlag(serverId, "canManageMemoryReview");
+  const skillLearning = useServerFlag(serverId, "canManageSkillLearning");
+  const browsingMemory = useServerFlag(serverId, "canManageBrowsingMemory");
+  const remoteChatContent = useServerFlag(serverId, "canManageRemoteChatContent");
+  const mediaApprovalCredits = useServerFlag(serverId, "canManageMediaApprovalCredits");
+  const voiceModel = useServerFlag(serverId, "canManageServerVoiceModel");
+  const groups = [
+    [
+      turnLimits ? <ServerTurnLimitRow key="turnLimit" serverId={serverId} /> : null,
+      turnLimits ? <ServerAgentTaskLimitRow key="agentTaskLimit" serverId={serverId} /> : null,
+      agentLimit ? <ServerAgentLimitRow key="agentLimit" serverId={serverId} /> : null,
+    ],
+    [
+      personality ? <ServerPersonalityRow key="personality" serverId={serverId} /> : null,
+      sharedInstructions ? <ServerSharedInstructionsRow key="sharedInstructions" serverId={serverId} /> : null,
+      voiceModel ? <ServerVoiceModelRow key="voiceModel" serverId={serverId} /> : null,
+    ],
+    [
+      memoryLimit ? <ServerMemoryLimitRow key="memoryLimit" serverId={serverId} /> : null,
+      memoryReview ? <ServerMemoryReviewRow key="memoryReview" serverId={serverId} /> : null,
+      skillLearning ? <ServerSkillLearningRow key="skillLearning" serverId={serverId} /> : null,
+      browsingMemory ? <ServerBrowsingMemoryRow key="browsingMemory" serverId={serverId} /> : null,
+    ],
+    [
+      remoteChatContent ? <ServerRemoteChatContentRow key="remoteChatContent" serverId={serverId} /> : null,
+      mediaApprovalCredits ? <ServerMediaApprovalCreditsRow key="credits" serverId={serverId} /> : null,
+    ],
+  ];
+  return (
+    <>
+      {groups.map((rows) => {
+        const shown = rows.filter((row) => row !== null);
+        const [first] = shown;
+        return first ? <SettingsSection key={first.key}>{shown}</SettingsSection> : null;
+      })}
+      <ServerAgentDefaultsSections serverId={serverId} />
+    </>
+  );
+}
+
+export function useServerListReload(): void {
+  const { reloadServerList } = useMobileWorkspaceActions();
   const reload = useRef(reloadServerList);
   useEffect(() => {
     void reload.current().catch(() => undefined);
   }, []);
-  if (!canRotate && server.keyChangedAt === undefined && newKey === null) return null;
+}
+
+export function useServerKeyRowShown(serverId: string): boolean {
+  return useMobileWorkspaceSelector((workspace) =>
+    serverRowShown(workspace, serverId, (checks) => checks.canRotateServerKey(serverId)),
+  );
+}
+
+export function ServerKeyChangedRow({ keyChangedAt }: { keyChangedAt: number }) {
+  const { t, format } = useText();
+  return (
+    <SettingsRow
+      leading={<RowIcon icon={Fingerprint} />}
+      trailing={
+        <Typography.Paragraph className="text-grouped-secondary">
+          {format.date(new Date(keyChangedAt), { dateStyle: "medium", timeStyle: "short" })}
+        </Typography.Paragraph>
+      }
+    >
+      <Typography.Paragraph>{t("mobile.server.settings.keyChanged")}</Typography.Paragraph>
+    </SettingsRow>
+  );
+}
+
+export function ServerKeyRow({ server }: { server: MobileServer }) {
+  const { t } = useText();
+  const keyRow = useMobileWorkspaceSelector((workspace) =>
+    serverRowState(workspace, server.id, (checks) => checks.canRotateServerKey(server.id)),
+  );
+  const { rotateServerKey } = useMobileWorkspaceActions();
+  const locked = useRef(false);
+  const [changing, setChanging] = useState(false);
+  const [newKey, setNewKey] = useState<string | null>(null);
 
   async function change() {
     if (locked.current) return;
@@ -422,82 +517,66 @@ export function ServerKeySettings({ server }: { server: MobileServer }) {
     try {
       if (!(await confirmOwner())) return;
       setChanging(true);
-      setError(null);
       setNewKey(null);
       const rotated = await rotateServerKey(server.id);
       setNewKey(rotated.publicKey);
       void haptics.notification("success");
     } catch (caught) {
-      setError(currentText().errorMessage(caught, currentText().t("mobile.server.settings.keyChangeFailed")));
-      void haptics.notification("error");
+      const text = currentText();
+      showFailureAlert(
+        caught,
+        "settings",
+        text.t("mobile.server.settings.keyChangeFailedTitle"),
+        text.errorMessage(caught, text.t("mobile.server.settings.keyChangeFailed")),
+      );
     } finally {
       locked.current = false;
       setChanging(false);
     }
   }
 
-  // Until the server list brings the handover, this app still connects with the previous key.
-  const footer =
-    error ??
-    (changing
+  const result =
+    changing || newKey === null
       ? undefined
-      : newKey !== null
-        ? newKey === server.publicKey
-          ? t("mobile.server.settings.keyChangedNow")
-          : t("mobile.server.settings.keyFollowing")
-        : canRotate
-          ? t("mobile.server.settings.keyDescription")
-          : t("mobile.server.settings.keySigned"));
+      : newKey === server.publicKey
+        ? t("mobile.server.settings.keyChangedNow")
+        : t("mobile.server.settings.keyFollowing");
   return (
-    <SettingsSection title={t("mobile.server.settings.keySection")} footer={footer}>
-      {server.keyChangedAt === undefined ? null : (
-        <SettingsRow
-          leading={<RowIcon icon={Fingerprint} />}
-          trailing={
-            <Typography.Paragraph className="text-grouped-secondary">
-              {format.date(new Date(server.keyChangedAt), { dateStyle: "medium", timeStyle: "short" })}
-            </Typography.Paragraph>
-          }
-        >
-          <Typography.Paragraph>{t("mobile.server.settings.keyChanged")}</Typography.Paragraph>
-        </SettingsRow>
-      )}
-      {canRotate ? (
-        <SettingsRow
-          leading={<RowIcon icon={RotateCcwKey} tone="accent" />}
-          disclosure={false}
-          disabled={changing}
-          onPress={() =>
-            Alert.alert(
-              t("mobile.server.settings.keyConfirmTitle", { name: server.name }),
-              t("mobile.server.settings.keyConfirmBody"),
-              [
-                { text: t("common.cancel"), style: "cancel" },
-                {
-                  text: t("mobile.server.settings.keyConfirm"),
-                  style: "destructive",
-                  onPress: () => void change(),
-                },
-              ],
-            )
-          }
-        >
-          <Typography.Paragraph className="text-accent">
-            {changing ? t("mobile.server.settings.keyChanging") : t("mobile.server.settings.keyChange")}
-          </Typography.Paragraph>
-        </SettingsRow>
-      ) : null}
-    </SettingsSection>
+    <SettingsRow
+      leading={<RowIcon icon={RotateCcwKey} tone="accent" />}
+      disclosure={false}
+      description={result}
+      disabled={changing || keyRow !== "enabled"}
+      onPress={() =>
+        showConfirmSheet(
+          t("mobile.server.settings.keyConfirmTitle", { name: server.name }),
+          t("mobile.server.settings.keyConfirmBody"),
+          [
+            { text: t("common.cancel"), style: "cancel" },
+            {
+              text: t("mobile.server.settings.keyConfirm"),
+              style: "destructive",
+              onPress: () => void change(),
+            },
+          ],
+        )
+      }
+    >
+      <Typography.Paragraph className="text-accent">
+        {changing ? t("mobile.server.settings.keyChanging") : t("mobile.server.settings.keyChange")}
+      </Typography.Paragraph>
+    </SettingsRow>
   );
 }
 
-/** Opens the OpenBot update of the host. The value is the version that runs there, or a new one. */
 function ServerUpdatesRow({ serverId, update }: { serverId: string; update: ReturnType<typeof useServerUpdate> }) {
   const { t } = useText();
   const status = update.query.data?.status;
+  const online = useServerOnline(serverId);
   return (
     <SettingsRow
       leading={<RowIcon icon={RefreshCw} />}
+      disabled={!online}
       trailing={
         status ? (
           <TrailingValue
@@ -516,17 +595,15 @@ function ServerUpdatesRow({ serverId, update }: { serverId: string; update: Retu
   );
 }
 
-/**
- * The Providers row, for an owner or admin of a host that serves `providers-v1`: the AI providers of
- * the computer that runs the server, and how many are connected.
- */
 function ServerProvidersRow({ serverId }: { serverId: string }) {
+  const online = useServerOnline(serverId);
   const { t } = useText();
   const { status, rows } = useServerProviders(serverId);
   const connected = rows.filter((row) => row.status?.state === "available").length;
   return (
     <SettingsRow
       leading={<RowIcon icon={Sparkles} />}
+      disabled={!online}
       trailing={
         status.data ? (
           <TrailingValue value={t("mobile.server.settings.providersConnected", { count: connected })} />
@@ -539,32 +616,40 @@ function ServerProvidersRow({ serverId }: { serverId: string }) {
   );
 }
 
-/** The MCP servers row, for an owner or admin of a host that serves `mcp-servers-v1`. */
-function ServerMcpRow({ serverId }: { serverId: string }) {
-  const { t } = useText();
-  const { list } = useMcpServerList(serverId);
+function ServerGoogleAppsRow({ serverId }: { serverId: string }) {
+  const shown = useServerRowShown(serverId, "canManageGoogleAppsUsage");
+  return shown ? <GoogleAppsLinkRow serverId={serverId} /> : null;
+}
+
+function GoogleAppsLinkRow({ serverId }: { serverId: string }) {
+  const online = useServerOnline(serverId);
+  const { t, format } = useText();
+  const usage = useGoogleAppsUsage(serverId).value;
+  const total = usage ? googleAppsMonthView(usage, Date.now()).total : null;
   return (
     <SettingsRow
-      leading={<RowIcon icon={Blocks} />}
+      leading={<RowIcon icon={LayoutGrid} />}
+      disabled={!online}
       trailing={
-        list.data ? (
-          <TrailingValue value={t("mobile.server.settings.mcpCount", { count: list.data.length })} />
-        ) : undefined
+        total === null ? undefined : (
+          <TrailingValue value={t("mobile.server.googleApps.calls", { count: total, amount: format.number(total) })} />
+        )
       }
-      onPress={() => router.push({ pathname: "/server-settings/mcp", params: { serverId } })}
+      onPress={() => router.push({ pathname: "/server-settings/google-apps", params: { serverId } })}
     >
-      <Typography.Paragraph>{t("mobile.server.settings.mcp")}</Typography.Paragraph>
+      <Typography.Paragraph>{t("mobile.server.route.googleApps")}</Typography.Paragraph>
     </SettingsRow>
   );
 }
 
-/** The Browser profiles row, for an owner or admin of a host that serves `browser-profiles-v1`. */
 function ServerBrowserProfilesRow({ serverId }: { serverId: string }) {
+  const online = useServerOnline(serverId);
   const { t } = useText();
   const { profiles } = useServerBrowserProfiles(serverId);
   return (
     <SettingsRow
       leading={<RowIcon icon={AppWindow} />}
+      disabled={!online}
       trailing={profiles ? <TrailingValue value={String(profiles.length)} /> : undefined}
       onPress={() => router.push({ pathname: "/server-settings/browser-profiles", params: { serverId } })}
     >
@@ -573,14 +658,15 @@ function ServerBrowserProfilesRow({ serverId }: { serverId: string }) {
   );
 }
 
-/** The Sites row, for every member of a host that serves `hosted-sites-v1`. */
 function ServerSitesRow({ serverId }: { serverId: string }) {
+  const online = useServerOnline(serverId);
   const { t } = useText();
   const { query } = useServerSites(serverId);
   const list = query.data;
   return (
     <SettingsRow
       leading={<RowIcon icon={Earth} />}
+      disabled={!online}
       trailing={
         list ? (
           <TrailingValue value={t("mobile.server.settings.siteCount", { count: list.used, limit: list.limit })} />

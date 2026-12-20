@@ -1,31 +1,27 @@
-// The `opencode acp` of `opencode-background-turn-e2e.ts`. OpenCode 2.2.0 sends session updates only
-// for the execution that a prompt starts. When a background subagent ends, OpenCode answers it in a
-// turn of its own: that turn reaches only its store, the session's `updatedAt` in `session/list`
-// changes, and `session/load` replays it (#3406). This fake keeps each session's history the same way.
-//
-// A prompt with `steps` writes text, calls a tool, and then writes the answer in two steps, each a
-// message of its own with no tool call between them, as OpenCode 2.2.0 can. A prompt with
-// `background` also starts a subagent that stays running. Its turn comes in parts, each at a
-// `session/list`: first a tool call that runs, then, after the test creates the file named after the
-// session in the folder `FAKE_RELEASE`, the tool's end and an answer with no text yet. The answer's
-// text then comes in two more parts, as a replay can find a message that grows. Any other prompt
-// answers `pong`.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { type AcpPeer, logEntry, serveFakeAcpAgent } from "../acp-agent";
 
 const MODEL = "opencode/big-pickle";
 const RELEASE = process.env.FAKE_RELEASE ?? "";
+const CHILD_MS = Number(process.env.FAKE_CHILD_MS ?? 5_000);
+const HANG_LOAD = process.env.FAKE_HANG_LOAD === "1";
+const HANG_RESUME = process.env.FAKE_HANG_RESUME === "1";
+const HOLD_NEW = process.env.FAKE_HOLD_NEW ?? "";
+const CHILD_METHOD = "opencode/session/child_update";
+const NL = "\n";
 
 interface Session {
   id: string;
   cwd: string;
   history: SessionUpdate[];
   updatedAt: number;
-  /** The next part of the background turn that a `session/list` adds: 0 none. */
   pending: 0 | 1 | 2 | 3 | 4;
   prompts: number;
+  followsChildren: boolean;
+  tagged: boolean;
+  loaded: boolean;
 }
 
 const sessions = new Map<string, Session>();
@@ -44,8 +40,12 @@ function text(messageId: string, value: string) {
   } satisfies SessionUpdate;
 }
 
-/** The background answer, which the later parts fill in. */
 const ANSWER = ["", "The background task", "The background task finished: DONE."] as const;
+const TAGGED_ANSWER = [
+  "<think>The",
+  "<think>The task",
+  "<think>The task is done.</think>The background task finished: DONE.",
+] as const;
 
 function tool(toolCallId: string, status: "in_progress" | "completed", rawOutput?: unknown): SessionUpdate[] {
   return [
@@ -54,7 +54,20 @@ function tool(toolCallId: string, status: "in_progress" | "completed", rawOutput
   ];
 }
 
-/** Sends the updates of a prompt's own execution and keeps them in the history. */
+function childStatus(session: Session, childSessionId: string, status: "created" | "completed"): void {
+  if (!session.followsChildren) return;
+  const params = {
+    rootSessionId: session.id,
+    childSessionId,
+    parentSessionId: session.id,
+    depth: 1,
+    title: "Index the repository",
+    type: "status",
+    status,
+  };
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: CHILD_METHOD, params })}${NL}`);
+}
+
 function send(peer: AcpPeer, session: Session, updates: SessionUpdate[]): void {
   for (const update of updates) {
     session.history.push(update);
@@ -62,8 +75,9 @@ function send(peer: AcpPeer, session: Session, updates: SessionUpdate[]): void {
   }
 }
 
-/** Adds the background turn's part to the history only, as OpenCode 2.2.0 does. */
 function advance(session: Session): void {
+  if (session.tagged && session.pending >= 3 && !session.loaded) return;
+  session.loaded = false;
   if (session.pending === 1) {
     session.history.push(
       {
@@ -82,7 +96,7 @@ function advance(session: Session): void {
   if (session.pending === 2 && RELEASE && existsSync(join(RELEASE, session.id))) {
     session.history.push(
       { sessionUpdate: "tool_call_update", toolCallId: "tool_bg_check", status: "completed" },
-      text("msg_bg_2", ANSWER[0]),
+      text("msg_bg_2", (session.tagged ? TAGGED_ANSWER : ANSWER)[0]),
     );
     session.pending = 3;
     touch(session);
@@ -93,7 +107,10 @@ function advance(session: Session): void {
       (update) => update.sessionUpdate === "agent_message_chunk" && update.messageId === "msg_bg_2",
     );
     if (answer?.sessionUpdate === "agent_message_chunk")
-      answer.content = { type: "text", text: ANSWER[session.pending === 3 ? 1 : 2] };
+      answer.content = {
+        type: "text",
+        text: (session.tagged ? TAGGED_ANSWER : ANSWER)[session.pending === 3 ? 1 : 2],
+      };
     touch(session);
     if (session.pending === 4) logEntry({ event: "background-ended", session: session.id });
     session.pending = session.pending === 3 ? 4 : 0;
@@ -112,6 +129,11 @@ serveFakeAcpAgent({
       authMethods: [],
     }),
   "session/new": (request, peer) => {
+    if (HOLD_NEW && existsSync(HOLD_NEW) && (request.params.cwd ?? "").startsWith(readFileSync(HOLD_NEW, "utf8"))) {
+      logEntry({ event: "new-held", cwd: request.params.cwd ?? "" });
+      setInterval(() => peer.update("ses_other", text("other", "")), 100);
+      return;
+    }
     count += 1;
     const session: Session = {
       id: `ses_${process.pid}_${count}`,
@@ -120,6 +142,9 @@ serveFakeAcpAgent({
       updatedAt: 0,
       pending: 0,
       prompts: 0,
+      followsChildren: true,
+      tagged: false,
+      loaded: false,
     };
     touch(session);
     sessions.set(session.id, session);
@@ -147,9 +172,19 @@ serveFakeAcpAgent({
       peer.fail(request, { code: -32002, message: "Resource not found" });
       return;
     }
+    if (HANG_LOAD) {
+      logEntry({ event: "load-held", session: session.id });
+      return;
+    }
     logEntry({ event: "load", session: session.id });
+    session.loaded = true;
+    session.followsChildren = false;
     for (const update of session.history) peer.update(session.id, update);
     peer.reply(request, {});
+  },
+  "session/resume": (request, peer) => {
+    logEntry({ event: HANG_RESUME ? "resume-held" : "resume", session: request.params.sessionId ?? "" });
+    if (!HANG_RESUME) peer.reply(request, {});
   },
   "session/prompt": (request, peer) => {
     const session = sessions.get(request.params.sessionId ?? "");
@@ -158,8 +193,10 @@ serveFakeAcpAgent({
       return;
     }
     session.prompts += 1;
+    logEntry({ event: "prompt", session: session.id });
     const turn = `msg_${session.prompts}`;
     const prompt = request.params.prompt?.map((part) => part.text ?? "").join("") ?? "";
+    session.tagged = prompt.includes("tagged");
     session.history.push({
       sessionUpdate: "user_message_chunk",
       messageId: `${turn}_user`,
@@ -173,10 +210,67 @@ serveFakeAcpAgent({
         text(`${turn}_c`, ""),
         text(`${turn}_c`, "Nothing to change."),
       ]);
+    } else if (prompt.includes("child")) {
+      const childId = `ses_child_${turn}`;
+      const rawInput = {
+        description: "Index the repository",
+        prompt: "Index every file.",
+        agent: "explore",
+        background: true,
+      };
+      send(peer, session, [
+        text(`${turn}_a`, "Starting a subagent."),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: `${turn}_subagent`,
+          title: "subagent",
+          kind: "other",
+          status: "pending",
+          rawInput,
+        },
+      ]);
+      childStatus(session, childId, "created");
+      send(peer, session, [
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: `${turn}_subagent`,
+          status: "completed",
+          rawOutput: { output: "Started.", metadata: { status: "running", sessionID: childId } },
+        },
+        text(`${turn}_b`, "I started it."),
+      ]);
+      setTimeout(() => {
+        childStatus(session, childId, "completed");
+        logEntry({ event: "child-ended", session: session.id, sent: session.followsChildren });
+        session.pending = 1;
+      }, CHILD_MS);
+    } else if (prompt.includes("image")) {
+      send(peer, session, [
+        text(`${turn}_a`, "Making the image."),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: `${turn}_image`,
+          title: "generate_image",
+          kind: "other",
+          status: "pending",
+          rawInput: { prompt: "A red kite" },
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: `${turn}_image`,
+          status: "completed",
+          rawOutput: { metadata: { path: "kite.png", model: "openai/gpt-image-1", jobID: `image_${turn}` } },
+        },
+        text(`${turn}_b`, "The image is on its way."),
+      ]);
+      session.pending = 1;
     } else if (prompt.includes("background")) {
+      const metadata = prompt.includes("shell")
+        ? { status: "running", truncated: false, shellID: `shl_${turn}` }
+        : { sessionID: `ses_child_${turn}`, status: "running" };
       send(peer, session, [
         text(`${turn}_a`, "Starting a background task."),
-        ...tool(`${turn}_subagent`, "completed", { metadata: { sessionID: `ses_child_${turn}`, status: "running" } }),
+        ...tool(`${turn}_task`, "completed", { metadata }),
         text(`${turn}_b`, "I started it."),
       ]);
       session.pending = 1;

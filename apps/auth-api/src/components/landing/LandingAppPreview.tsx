@@ -29,9 +29,7 @@ function markPreviewTiming(name: (typeof LANDING_PREVIEW_MARKS)[keyof typeof LAN
 
 export interface LandingAppPreviewProps {
   ref?: (element: HTMLElement) => void;
-  /** Called once, when the preview has loaded and can appear. */
   onReady?: () => void;
-  /** The loaded preview appears when this resolves. */
   revealAfter?: Promise<void>;
 }
 
@@ -97,14 +95,28 @@ export function LandingAppPreview(props: LandingAppPreviewProps) {
     };
 
     window.addEventListener("message", handleMessage);
+    let previewObserver: IntersectionObserver | undefined;
     firstPaintFrame = window.requestAnimationFrame(() => {
       stablePaintFrame = window.requestAnimationFrame(() => {
-        loadTimer = setTimeout(load, LANDING_PREVIEW_LOAD_DELAY_MS);
+        if (window.location.hash === "#machine") {
+          previewObserver = new IntersectionObserver(
+            ([entry]) => {
+              if (!entry?.isIntersecting) return;
+              previewObserver?.disconnect();
+              load();
+            },
+            { rootMargin: "-80px 0px 0px" },
+          );
+          previewObserver.observe(preview);
+        } else {
+          loadTimer = setTimeout(load, LANDING_PREVIEW_LOAD_DELAY_MS);
+        }
       });
     });
 
     return () => {
       alive = false;
+      previewObserver?.disconnect();
       if (firstPaintFrame !== undefined) window.cancelAnimationFrame(firstPaintFrame);
       if (stablePaintFrame !== undefined) window.cancelAnimationFrame(stablePaintFrame);
       if (loadTimer) clearTimeout(loadTimer);
@@ -115,6 +127,7 @@ export function LandingAppPreview(props: LandingAppPreviewProps) {
 
   return (
     <section
+      id="demo"
       ref={(element) => {
         root = element;
         props.ref?.(element);

@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  UPSTREAM_REPO: nightly-labs/openbot
+  UPSTREAM_REPO: openbot-hub/openbot
   WORK_BRANCH: as-bot
 
 jobs:

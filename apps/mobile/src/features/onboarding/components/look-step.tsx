@@ -2,16 +2,12 @@ import { AVATAR_COLOR_CHOICES, type AvatarColorChoice, isAvatarColorChoice } fro
 import type { AvatarColor, AvatarHue } from "@openbot/contracts/ipc";
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import ChevronLeft from "lucide-react-native/icons/chevron-left";
-import ChevronRight from "lucide-react-native/icons/chevron-right";
-import Dices from "lucide-react-native/icons/dices";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { ReduceMotion, type SharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
-
 import { type AgentColorValue, avatarColorChoiceLabel } from "@/features/agents/components/agent-appearance-picker";
 import { createAvatarCandidates } from "@/features/agents/model/avatar-candidates";
 import { OnboardingIconButton, OnboardingPillButton } from "@/features/onboarding/components/onboarding-buttons";
@@ -27,28 +23,20 @@ import { STEP_TOP_GAP, StepHeader } from "@/features/onboarding/components/onboa
 import { haptics } from "@/shared/lib/haptics";
 import { SPLASH_EASE_OUT } from "@/shared/lib/splash-motion";
 import { useText } from "@/shared/lib/text";
+import { ChevronLeft, ChevronRight, Dices } from "@/shared/ui/icons";
 
-// A swipe changes the look when it goes this far, or this fast.
 const SWIPE_DISTANCE = 70;
 const SWIPE_VELOCITY = 600;
 const THROW = { duration: 170, easing: SPLASH_EASE_OUT, reduceMotion: ReduceMotion.Never };
 const SETTLE = { duration: 400, dampingRatio: 0.8, reduceMotion: ReduceMotion.Never };
-// The next look comes in from this share of the screen, on the other side.
 const ENTER_FROM = 0.6;
-// Nine colours fit one row on a 375 pt wide phone.
 const SWATCH_SIZE = 28;
-// The colours show in two rows of nine; the automatic colour ends the second row.
 const COLOR_ROWS: readonly (readonly AvatarColorChoice[])[] = [
   AVATAR_COLOR_CHOICES.slice(0, 9),
   AVATAR_COLOR_CHOICES.slice(9),
 ];
 const ARROW_SIZE = 44;
 
-/**
- * The look of an agent made from scratch. The character itself is the control: drag it aside and
- * it flies off, and the next look comes in from the other side. Arrows do the same with a tap, and
- * Surprise me draws new looks. The colours sit in two rows below.
- */
 export function LookStep({
   motion,
   seed,
@@ -62,13 +50,10 @@ export function LookStep({
   motion: OnboardingMotion;
   seed: string;
   hue: AvatarHue | null;
-  /** The agent's `avatarColor`. It wins over `hue`. */
   color: AvatarColor | null;
-  /** The hero's swipe offset, shared with the hero above the steps. */
   drag: SharedValue<number>;
   onSeedChange: (seed: string) => void;
   onColorChange: (value: AgentColorValue) => void;
-  /** Plays the hero's squash, when a new look appears in place. */
   onPulse: () => void;
 }) {
   const { t } = useText();
@@ -79,7 +64,6 @@ export function LookStep({
   const full = motion === "full";
   const heroSize = height < 760 ? 128 : 168;
 
-  /** Shows the next look (1) or the previous one (-1). With motion, it comes in from that side. */
   const advance = useCallback(
     (direction: 1 | -1) => {
       const seeds = candidates.seeds;
@@ -91,7 +75,6 @@ export function LookStep({
         onPulse();
         return;
       }
-      // The new look renders first, then flies in, so the old one never comes back.
       requestAnimationFrame(() => {
         drag.set(direction * width * ENTER_FROM);
         drag.set(withSpring(0, SETTLE));
@@ -114,7 +97,6 @@ export function LookStep({
             drag.set(withSpring(0, { ...SETTLE, velocity: event.velocityX }));
             return;
           }
-          // It leaves on the side it is thrown to; the next look comes from the other side.
           const side = (flick ? event.velocityX : event.translationX) < 0 ? -1 : 1;
           const direction = side < 0 ? 1 : -1;
           if (!full) {
@@ -190,10 +172,7 @@ export function LookStep({
                     checked={isAvatarColorChoice(choice, hue, color)}
                     ring={String(foreground)}
                     motion={motion}
-                    onPress={() => {
-                      void haptics.selection();
-                      onColorChange({ hue: choice.hue, color: choice.color });
-                    }}
+                    onPress={() => onColorChange({ hue: choice.hue, color: choice.color })}
                   >
                     <View className="size-full rounded-full" style={{ backgroundColor: choice.swatch }} />
                   </Swatch>
@@ -204,10 +183,7 @@ export function LookStep({
                     checked={hue === null && color === null}
                     ring={String(foreground)}
                     motion={motion}
-                    onPress={() => {
-                      void haptics.selection();
-                      onColorChange({ hue: null, color: null });
-                    }}
+                    onPress={() => onColorChange({ hue: null, color: null })}
                   >
                     <View className="size-full items-center justify-center rounded-full bg-grouped">
                       <Typography type="body-xs" className="font-semibold">
@@ -225,7 +201,6 @@ export function LookStep({
   );
 }
 
-/** One colour. The chosen one grows a little and gets a ring. */
 function Swatch({
   label,
   checked,
@@ -247,7 +222,10 @@ function Swatch({
       accessibilityLabel={label}
       accessibilityState={{ checked }}
       hitSlop={6}
-      onPress={onPress}
+      onPress={() => {
+        void haptics.selection();
+        onPress();
+      }}
     >
       <Animated.View
         className="items-center justify-center rounded-full"

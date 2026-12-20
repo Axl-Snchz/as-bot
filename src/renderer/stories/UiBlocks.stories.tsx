@@ -11,7 +11,6 @@ import { UI_API_KEY_SCOPE_FIELD_ID, uiBlockOutcomeText } from "@openbot/contract
 import { UiChoiceBlock } from "@openbot/ui/features/conversation/ui-blocks/UiChoiceBlock";
 import { UiConfirmBlock } from "@openbot/ui/features/conversation/ui-blocks/UiConfirmBlock";
 import { UiFormBlock } from "@openbot/ui/features/conversation/ui-blocks/UiFormBlock";
-import { UiQuickReplies } from "@openbot/ui/features/conversation/ui-blocks/UiQuickReplies";
 import type { JSX } from "@solidjs/web";
 import { createSignal } from "solid-js";
 import { fn } from "storybook/test";
@@ -53,7 +52,6 @@ const dangerSpec: UiConfirmSpec = {
   ],
 };
 
-/** The plan card of `acknowledge_request`. The host presses Start when nobody answers in 10 s. */
 const planSpec: UiConfirmSpec = {
   type: "confirm",
   title: "On it. This is my plan for the 502 on staging.",
@@ -120,6 +118,26 @@ const formSpec: UiFormSpec = {
   submit: "Create ticket",
 };
 
+const longSegmentedFormSpec: UiFormSpec = {
+  type: "form",
+  title: "Publish the car finder",
+  fields: [
+    {
+      id: "live",
+      kind: "segmented",
+      label: "Show the live animation during",
+      options: ["The agent's search for a matching car", "The review of one listing", "Both"],
+    },
+    {
+      id: "audience",
+      kind: "segmented",
+      label: "Who can open the public agent",
+      options: ["All accounts that bought a pack, also with no recipe", "Everyone", "I will decide after the test"],
+    },
+  ],
+  submit: "Confirm",
+};
+
 function answered(spec: UiBlockSpec, response: UiBlockResponse): UiBlockState {
   return { status: "answered", response, outcome: uiBlockOutcomeText(spec, response) };
 }
@@ -131,10 +149,8 @@ interface LiveProps<Spec extends UiBlockSpec> {
   disabled?: boolean;
   busy?: boolean;
   onSkip?: () => void;
-  footerFieldId?: string | undefined;
 }
 
-/** Keeps the answer in the story, so a pending card freezes the way it does in the chat. */
 function live<Spec extends UiBlockSpec>(
   Block: (props: LiveProps<Spec>) => JSX.Element,
 ): (props: LiveProps<Spec>) => JSX.Element {
@@ -146,7 +162,6 @@ function live<Spec extends UiBlockSpec>(
         state={state()}
         disabled={props.disabled ?? false}
         busy={props.busy ?? false}
-        footerFieldId={props.footerFieldId}
         onRespond={(response) => {
           props.onRespond(response);
           setState(answered(props.spec, response));
@@ -159,7 +174,7 @@ function live<Spec extends UiBlockSpec>(
 
 const LiveConfirm = live<UiConfirmSpec>(UiConfirmBlock);
 const LiveChoice = live<UiChoiceSpec>(UiChoiceBlock);
-const LiveQuick = live<UiQuickRepliesSpec>(UiQuickReplies);
+const LiveQuick = live<UiQuickRepliesSpec>(UiChoiceBlock);
 const LiveForm = live<UiFormSpec>(UiFormBlock);
 
 const meta = {
@@ -200,7 +215,6 @@ export const ConfirmExpired: Story = {
   render: (args) => <LiveConfirm spec={confirmSpec} state={{ status: "expired" }} onRespond={args.onRespond} />,
 };
 
-/** A draft taller than the preview box fades out at its end, and "Show all" under it opens the rest. */
 export const ConfirmLongPreview: Story = {
   render: (args) => (
     <LiveConfirm
@@ -213,7 +227,26 @@ export const ConfirmLongPreview: Story = {
   ),
 };
 
-/** Start counts down to the time the host answers. Cancel sits at the far end, and there is no Skip. */
+export const ConfirmManyActions: Story = {
+  render: (args) => (
+    <div style={{ "max-width": "540px" }}>
+      <LiveConfirm
+        spec={{
+          type: "confirm",
+          title: "Publish the release post?",
+          preview: "OpenBot 0.65 is out. Agents now ask questions in one prompt.",
+          actions: [
+            { id: "publish", label: "Publish on all channels", style: "primary" },
+            { id: "schedule", label: "Schedule for tomorrow" },
+            { id: "draft", label: "Save as a draft" },
+          ],
+        }}
+        onRespond={args.onRespond}
+      />
+    </div>
+  ),
+};
+
 export const PlanCountdown: Story = {
   render: (args) => (
     <LiveConfirm
@@ -224,7 +257,64 @@ export const PlanCountdown: Story = {
   ),
 };
 
-/** Nobody answered in time, so the host pressed Start. */
+const emailFields = [
+  { label: "From", value: "support@acme.test" },
+  { label: "To", value: "dana@client.test" },
+  { label: "Subject", value: "Your order shipped" },
+];
+
+const emailPreview = "Hi Dana,\n\nYour order left our warehouse today. It arrives on Thursday.\n\nAcme Support";
+
+const emailAskSpec: UiConfirmSpec = {
+  type: "confirm",
+  title: "Send this email?",
+  fields: emailFields,
+  preview: emailPreview,
+  actions: [
+    { id: "send", label: "Send email", style: "primary", confirm: true },
+    { id: "send-always", label: "Send, don't ask again", confirm: true },
+    { id: "cancel", label: "Don't send" },
+  ],
+};
+
+const emailAutomaticSpec: UiConfirmSpec = {
+  type: "confirm",
+  title: "Sending this email",
+  fields: emailFields,
+  preview: emailPreview,
+  actions: [
+    { id: "send", label: "Send email", style: "primary", confirm: true },
+    { id: "cancel", label: "Don't send" },
+  ],
+};
+
+export const EmailSendAsk: Story = {
+  render: (args) => <LiveConfirm spec={emailAskSpec} onRespond={args.onRespond} />,
+};
+
+export const EmailSendCountdown: Story = {
+  render: (args) => (
+    <LiveConfirm
+      spec={emailAutomaticSpec}
+      state={{ status: "pending", autoAnswer: { actionId: "send", at: new Date(Date.now() + 10_000).toISOString() } }}
+      onRespond={args.onRespond}
+    />
+  ),
+};
+
+export const EmailSendAutoSent: Story = {
+  render: (args) => (
+    <LiveConfirm
+      spec={emailAutomaticSpec}
+      state={{
+        ...answered(emailAutomaticSpec, { actionId: "send" }),
+        autoAnswer: { actionId: "send", at: new Date().toISOString(), done: true, allowed: true },
+      }}
+      onRespond={args.onRespond}
+    />
+  ),
+};
+
 export const PlanAutoAnswered: Story = {
   render: (args) => (
     <LiveConfirm
@@ -270,6 +360,10 @@ export const FormPending: Story = {
   render: (args) => <LiveForm spec={formSpec} onRespond={args.onRespond} />,
 };
 
+export const FormLongSegmentedOptions: Story = {
+  render: (args) => <LiveForm spec={longSegmentedFormSpec} onRespond={args.onRespond} />,
+};
+
 export const FormAnswered: Story = {
   render: (args) => (
     <LiveForm
@@ -294,7 +388,6 @@ const vaultLoginSpec: UiFormSpec = {
   submit: "Save to Vault",
 };
 
-/** A form that asks for a secret. Once answered, its values show as rows and the secret shows as hidden. */
 export const SecretFormPending: Story = {
   render: (args) => <LiveForm spec={vaultLoginSpec} onRespond={args.onRespond} />,
 };
@@ -312,7 +405,6 @@ export const SecretFormAnswered: Story = {
   ),
 };
 
-/** The form of `request_api_key` with `vault`: the key, and who can use it, small next to the submit button. */
 const apiKeySpec: UiFormSpec = {
   type: "form",
   title: "PrivateMail app password for the CRM sync",
@@ -331,7 +423,7 @@ const apiKeySpec: UiFormSpec = {
 };
 
 export const ApiKeyPending: Story = {
-  render: (args) => <LiveForm spec={apiKeySpec} footerFieldId={UI_API_KEY_SCOPE_FIELD_ID} onRespond={args.onRespond} />,
+  render: (args) => <LiveForm spec={apiKeySpec} onRespond={args.onRespond} />,
 };
 
 export const Narrow: Story = {

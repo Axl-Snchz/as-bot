@@ -20,7 +20,6 @@ const reportPath = argument("report-path");
 const runId = argument("run-id");
 
 const cases: string[] = [];
-// The refusal texts that the agent reads, for the report. They hold fixture data only.
 const refusals: Record<string, string> = {};
 const THREAD_ID = "fixture-thread";
 const SHARED_LAYOUT_SELECTOR = 'div[data-mh="event-7"]';
@@ -138,13 +137,9 @@ async function main(): Promise<void> {
         assert(line, `No candidate names ${lesson.id}: ${message}`);
         assert(line.includes(lesson.title) && line.includes(lesson.location), line);
       }
-      // A card is not actionable, so it has no ref, and the error says how to get one.
       assert(!message.includes("ref="), message);
       assert.match(message, /Take a fresh snapshot/u);
 
-      // Five of the six "Register" buttons are candidates: the selector leaves out the Boxing lesson in
-      // the Thursday column. The item of a candidate stops before another "Register" button, so the
-      // Thursday item does not take in that lesson.
       const buttons = refusal(
         await call("click", { tabId, target: { kind: "css", selector: `${SHARED_LAYOUT_SELECTOR} button` } }),
       );
@@ -162,7 +157,6 @@ async function main(): Promise<void> {
 
       assert(!message.includes("hidden-fixture-note"), "A candidate showed hidden text.");
       assert(!message.includes("fixture-field-secret"), "A candidate showed a field value.");
-      // innerText gives all of textContent for a node that is not rendered. A hidden match shows no text.
       const hiddenMatches = refusal(
         await call("click", { tabId, target: { kind: "css", selector: ".fixture-hidden-note" } }),
       );
@@ -193,7 +187,6 @@ async function main(): Promise<void> {
           line.includes(TARGET_LESSON.location),
       );
       const ref = intended && /ref=(\d+):(\S+)/u.exec(intended);
-      // The first five buttons are Monday to Thursday: the target lesson is among them.
       assert(ref?.[1], `No candidate names the intended lesson: ${message}`);
       const clicked = await call("click", {
         tabId,
@@ -222,6 +215,94 @@ async function main(): Promise<void> {
       await waitUntil(async () => calendar.registrations.length > 1);
       assert.deepEqual(calendar.registrations, [TARGET_LESSON.id, "L-1042"]);
       recordCases("unique-css-target-acts");
+    }
+
+    {
+      const buttons = `${SHARED_LAYOUT_SELECTOR} button`;
+      const before = await clicks(contents);
+      const missing = refusal(await call("click", { tabId, target: { kind: "css", selector: buttons, nth: 5 } }));
+      assert.match(missing, /has no match at that index: it matches 5 elements/u);
+      assert.equal(await clicks(contents), before, "A refused nth reached the page.");
+      recordCases("nth-past-the-last-match-sends-no-input");
+
+      const third = await call("click", { tabId, target: { kind: "css", selector: `${buttons} >> nth=2` } });
+      assert.equal(third.success, true, text(third));
+      await waitUntil(async () => calendar.registrations.length > 2);
+      assert.deepEqual(calendar.registrations.slice(2), ["L-1043"]);
+      recordCases("css-nth-suffix-picks-one-match");
+
+      const first = await call("click", { tabId, target: { kind: "css", selector: buttons, nth: 0 } });
+      assert.equal(first.success, true, text(first));
+      await waitUntil(async () => calendar.registrations.length > 3);
+      assert.deepEqual(calendar.registrations.slice(3), ["L-1041"]);
+      recordCases("css-nth-picks-one-match");
+
+      const script = await call("run_script", {
+        tabId,
+        script: "await click(role('button', 'Register', { exact: true }).nth(1)); return true;",
+        finalSnapshot: false,
+      });
+      assert.equal(script.success, true, text(script));
+      await waitUntil(async () => calendar.registrations.length > 4);
+      assert.deepEqual(calendar.registrations.slice(4), ["L-1045"]);
+      recordCases("script-role-nth-picks-one-match");
+    }
+
+    {
+      await contents.executeJavaScript(
+        `(() => {
+          const panel = document.createElement('div');
+          panel.style.cssText = 'position:fixed;top:8px;left:8px;z-index:2147483647;background:#fff;padding:8px;font:16px sans-serif';
+          const trigger = document.createElement('button');
+          trigger.textContent = '全部类型';
+          window.fixtureTriggerClicks = 0;
+          window.fixtureChosen = [];
+          trigger.addEventListener('click', () => { window.fixtureTriggerClicks++; });
+          const list = document.createElement('div');
+          for (const [index, label] of ['全部类型', '错误', '重复', '重复'].entries()) {
+            const option = document.createElement('div');
+            option.className = 'cl-custom-select-option';
+            option.style.cursor = 'pointer';
+            const span = document.createElement('span');
+            span.textContent = label;
+            option.append(span);
+            option.addEventListener('click', () => window.fixtureChosen.push(label + ':' + index));
+            list.append(option);
+          }
+          const cell = document.createElement('div');
+          cell.textContent = '错误';
+          panel.append(trigger, list, cell);
+          document.body.append(panel);
+          return true;
+        })()`,
+        true,
+      );
+      const chosen = (): Promise<string[]> => contents.executeJavaScript("window.fixtureChosen", true);
+
+      const option = await call("click", { tabId, target: { kind: "text", text: "错误" } });
+      assert.equal(option.success, true, text(option));
+      await waitUntil(async () => (await chosen()).length > 0);
+      assert.deepEqual(await chosen(), ["错误:1"]);
+      recordCases("text-click-reaches-role-less-option");
+
+      const control = await call("click", { tabId, target: { kind: "text", text: "全部类型" } });
+      assert.equal(control.success, true, text(control));
+      await waitUntil(async () => (await contents.executeJavaScript("window.fixtureTriggerClicks", true)) === 1);
+      assert.deepEqual(await chosen(), ["错误:1"], "A role-less option took the click from a matching control.");
+      recordCases("text-click-prefers-a-matching-control");
+
+      const message = refusal(await call("click", { tabId, target: { kind: "text", text: "重复" } }));
+      refusals.plainText = message;
+      assert.match(message, /Target is ambiguous \(at least 2 matches\)/u);
+      assert.equal(candidateLines(message).length, 2, message);
+      assert.match(message, /Add nth/u);
+      assert(!/ref=|\bref\b|fresh snapshot/u.test(message), message);
+      assert.deepEqual(await chosen(), ["错误:1"], "The refused click reached the page.");
+      const second = await call("click", { tabId, target: { kind: "text", text: "重复", nth: 1 } });
+      assert.equal(second.success, true, text(second));
+      await waitUntil(async () => (await chosen()).length > 1);
+      assert.deepEqual(await chosen(), ["错误:1", "重复:3"]);
+      recordCases("role-less-text-ambiguity-points-to-nth");
     }
 
     const report = {
@@ -256,7 +337,6 @@ async function main(): Promise<void> {
   }
 }
 
-/** Checks a state again after each turn of the event loop, until it holds. */
 async function waitUntil(check: () => Promise<boolean>): Promise<void> {
   const deadline = Date.now() + 10_000;
   while (!(await check())) {
@@ -267,7 +347,6 @@ async function waitUntil(check: () => Promise<boolean>): Promise<void> {
 
 function phase(name: string): void {
   currentPhase = name;
-  // Machine-readable: phase receipts contain no page data.
   process.stdout.write(`${JSON.stringify({ runId, phase: name, status: "running" })}\n`);
 }
 

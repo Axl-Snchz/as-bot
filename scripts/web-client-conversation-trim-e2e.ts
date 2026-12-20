@@ -1,11 +1,3 @@
-// Checks that the web client releases the older pages of a conversation that is not open, and that
-// the whole history still loads with no gap when the user opens it again (plan 007). Drives the real
-// web workspace in the `Web/Workspace/LongConversation` story of a running Storybook, with the bench
-// host of `src/renderer/src/preview/bench-web-runtime.ts` and its 160 seeded messages.
-//
-// `bun scripts/web-client-conversation-trim-e2e.ts --storybook=<url> [--browser-executable=<path>]`
-// Writes .openbot-build/web-client-conversation-trim-e2e/report.json and reopened-top.png (the reopened
-// conversation at its oldest message), and exits non-zero on a failure.
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -54,7 +46,6 @@ async function visible(page: Page, text: string): Promise<boolean> {
     .catch(() => false);
 }
 
-/** Scrolls the open conversation up until `top` shows. Returns the texts seen on the way. */
 async function scrollToTop(
   page: Page,
   watch: string[],
@@ -74,13 +65,53 @@ async function scrollToTop(
 }
 
 async function openAgent(page: Page, name: string): Promise<void> {
-  // The chat list names each agent button "<name>, <role>. <preview>".
   await page
     .getByRole("navigation", { name: "Chat list" })
     .getByRole("button", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) })
     .first()
     .click();
   await idle(page);
+}
+
+async function searchWhileReceiving(page: Page) {
+  const modifier = (await page.evaluate(() => navigator.platform.includes("Mac"))) ? "Meta" : "Control";
+  const dialog = page.getByRole("dialog", { name: "Search OpenBot" });
+  await page.keyboard.down(modifier);
+  await page.keyboard.down("k");
+  await dialog.waitFor();
+  await page.keyboard.down("k");
+  await page.keyboard.up("k");
+  await page.keyboard.up(modifier);
+  await page.keyboard.type("Chief");
+  const query = dialog.getByRole("combobox");
+  check("holding the shortcut keeps search ready for typing", (await query.inputValue()) === "Chief");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+
+  await page.keyboard.press(`${modifier}+f`);
+  const search = page.getByRole("search", { name: "Search conversation" });
+  const field = search.getByRole("searchbox");
+  await field.fill("Question 12:");
+  await page.evaluate('globalThis.openbotWebBench.stream(16, "Reply during search")');
+  await search.getByText("1/1", { exact: true }).waitFor();
+  await page.getByText("Question 12:").first().waitFor();
+  check("an incoming reply keeps the search for an older message", (await field.inputValue()) === "Question 12:");
+  await field.fill("Question");
+  await search.getByText("1/80", { exact: true }).waitFor();
+  await search.getByRole("button", { name: "Next match" }).click();
+  await search.getByText("2/80", { exact: true }).waitFor();
+  await search.getByRole("button", { name: "Previous match" }).click();
+  await search.getByText("1/80", { exact: true }).waitFor();
+  await field.fill("Question 88:");
+  await field.fill("Question 66:");
+  await search.getByText("1/1", { exact: true }).waitFor();
+  await page.getByText("Question 66:").first().waitFor();
+  check(
+    "changing the search after moving both ways opens the latest match",
+    (await field.inputValue()) === "Question 66:",
+  );
+  await field.press("Escape");
+  await search.waitFor({ state: "detached" });
 }
 
 const browser = await chromium.launch(
@@ -117,7 +148,6 @@ try {
   check("the second scroll reaches the oldest message, with no gap", second.reachedTop, second);
   check("a middle page loads during the second scroll", second.seen.includes("Question 100:"), second);
 
-  // A short conversation gets more than one page of messages while it is not open.
   await openAgent(page, other);
   await openAgent(page, open);
   await page.evaluate('globalThis.openbotWebBench.append(60, "Later")');
@@ -126,6 +156,8 @@ try {
   await idle(page);
   const reopened = await scrollToTop(page, ["Later 5:"], "Later 0:");
   check("messages that arrived while a short conversation was closed load with no gap", reopened.reachedTop, reopened);
+  await openAgent(page, open);
+  await searchWhileReceiving(page);
   report.passed = checks.every((entry) => entry.passed);
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

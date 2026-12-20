@@ -6,6 +6,7 @@ import {
   foreignProvider,
   isAgentMarketplaceSource,
   isAgentModel,
+  isAgentPendingRuntime,
   isAgentProvider,
   isAgentProviderRef,
   isAvatarHue,
@@ -17,8 +18,10 @@ import {
 } from "@openbot/contracts/ipc";
 import { isBoolean, isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
 import type { TeamProtocolV2Json } from "@openbot/contracts/team-protocol/v2";
+import { cleanAgentMessageText } from "@openbot/team-client/agent-message-text";
 import type { MobileAgent } from "@/features/workspace/model/workspace-types";
 import { formatUpdatedAt } from "@/shared/lib/format-updated-at";
+import { currentText } from "@/shared/lib/text";
 
 export type RemoteAgent = Pick<
   AgentSummary,
@@ -27,14 +30,17 @@ export type RemoteAgent = Pick<
   Partial<
     Pick<
       AgentSummary,
-      "provider" | "model" | "reasoningEffort" | "avatarUrl" | "notifications" | "workspacePath" | "marketplaceSource"
+      | "provider"
+      | "model"
+      | "reasoningEffort"
+      | "pendingRuntime"
+      | "avatarUrl"
+      | "notifications"
+      | "workspacePath"
+      | "marketplaceSource"
     >
   > & { foreignProvider?: ForeignProviderId | undefined };
 
-/**
- * The agent as the phone shows it. `avatarColor` comes from the `agent-colors-v1` route, because the
- * released agent routes do not carry it.
- */
 export function projectAgent(serverId: string, agent: RemoteAgent, avatarColor: AvatarColor | null): MobileAgent {
   return {
     id: agent.id,
@@ -42,12 +48,14 @@ export function projectAgent(serverId: string, agent: RemoteAgent, avatarColor: 
     name: agent.name,
     title: agent.title,
     description: agent.description,
-    preview: agent.preview,
+    preview: cleanAgentMessageText(agent.preview),
     updatedLabel: formatUpdatedAt(agent.updatedAt),
+    updatedAt: agent.updatedAt,
     provider: agent.provider,
     foreignProvider: agent.foreignProvider,
     model: agent.model,
     reasoningEffort: agent.reasoningEffort,
+    pendingRuntime: agent.pendingRuntime,
     notifications: agent.notifications,
     workspacePath: agent.workspacePath,
     avatarUrl: agent.avatarUrl ?? null,
@@ -60,7 +68,48 @@ export function projectAgent(serverId: string, agent: RemoteAgent, avatarColor: 
   };
 }
 
-/** An agent of a host event. A provider that this build does not know moves to `foreignProvider`. */
+interface KeptProjection {
+  serverId: string;
+  avatarColor: AvatarColor | null;
+  day: string;
+  format: object;
+  agent: MobileAgent;
+}
+
+export function createAgentProjections() {
+  const kept = new WeakMap<RemoteAgent, KeptProjection>();
+  return {
+    project(serverId: string, agent: RemoteAgent, avatarColor: AvatarColor | null): MobileAgent {
+      const day = new Date().toDateString();
+      const format = currentText().format;
+      const found = kept.get(agent);
+      if (
+        found?.serverId === serverId &&
+        found.avatarColor === avatarColor &&
+        found.day === day &&
+        found.format === format
+      ) {
+        return found.agent;
+      }
+      const projected = projectAgent(serverId, agent, avatarColor);
+      kept.set(agent, { serverId, avatarColor, day, format, agent: projected });
+      return projected;
+    },
+  };
+}
+
+export function withServerAgents(
+  current: MobileAgent[],
+  serverId: string,
+  projected: readonly MobileAgent[],
+): MobileAgent[] {
+  const start = current.findIndex((agent) => agent.serverId === serverId);
+  const others = current.filter((agent) => agent.serverId !== serverId);
+  const at = start < 0 ? others.length : current.slice(0, start).filter((agent) => agent.serverId !== serverId).length;
+  const next = [...others.slice(0, at), ...projected, ...others.slice(at)];
+  return next.length === current.length && next.every((agent, index) => agent === current[index]) ? current : next;
+}
+
 export function remoteAgentOf(agent: ClientAgentSummary): RemoteAgent {
   const { provider, ...rest } = agent;
   return isKnownAgentProvider(provider)
@@ -90,16 +139,15 @@ export function decodeAgent(value: unknown): RemoteAgent {
     preview: value.preview,
     updatedAt: value.updatedAt,
     provider: isAgentProvider(value.provider) ? value.provider : undefined,
-    // A provider of a newer host stays on the agent: the host still runs it.
     foreignProvider: isAgentProviderRef(value.provider) ? foreignProvider(value.provider) : undefined,
     model: isAgentModel(value.model) ? value.model : undefined,
     reasoningEffort: isReasoningEffort(value.reasoningEffort) ? value.reasoningEffort : undefined,
+    pendingRuntime: isAgentPendingRuntime(value.pendingRuntime) ? value.pendingRuntime : undefined,
     notifications: isBoolean(value.notifications) ? value.notifications : undefined,
     workspacePath: isString(value.workspacePath) && value.workspacePath ? value.workspacePath : undefined,
     avatarUrl: isString(value.avatarUrl) ? value.avatarUrl : null,
     avatarSeed: value.avatarSeed,
     avatarHue: value.avatarHue,
-    // An older host sends no listing; a malformed one is left out rather than failing the agent list.
     marketplaceSource: isAgentMarketplaceSource(value.marketplaceSource) ? value.marketplaceSource : undefined,
   };
 }
@@ -109,10 +157,8 @@ export function decodeAgentSummaries(value: unknown): RemoteAgent[] {
   return value.map(decodeAgent);
 }
 
-/** The host read state of one agent chat that the phone keeps. */
 export interface MobileConversationRead {
   unreadCount: number;
-  /** The first unread message, where the chat shows its NEW line. */
   firstUnreadMessageId: string | null;
 }
 
@@ -128,7 +174,6 @@ export function decodeConversationReads(value: unknown): Record<string, MobileCo
     ) {
       throw new Error("The server returned an invalid read state.");
     }
-    // Only the line reads it, so a value the phone cannot use shows no line rather than refuse the state.
     const firstUnreadMessageId = isString(readState.firstUnreadMessageId) ? readState.firstUnreadMessageId : null;
     reads[agentId] = { unreadCount: readState.unreadCount, firstUnreadMessageId };
   }

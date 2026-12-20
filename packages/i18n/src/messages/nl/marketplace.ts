@@ -84,7 +84,10 @@ export const messages = {
   "marketplace.app.partialTitle": "{name} is niet compleet",
   "marketplace.app.partialDescription":
     "Sommige apps of vaardigheden ervan zijn niet geïnstalleerd. “Opnieuw koppelen” installeert ze.",
+  "marketplace.app.pausedTitle": "{name} staat uit",
+  "marketplace.app.pausedDescription": "Agents krijgen de tools van {name} niet. “Opnieuw koppelen” zet het aan.",
   "marketplace.app.notConnected": "Niet gekoppeld",
+  "marketplace.app.paused": "Gepauzeerd",
   "marketplace.app.custom": "MCP-server",
   "marketplace.app.githubTagline": "Repository’s, issues en pull requests",
   "marketplace.app.onePasswordTagline": "Log in op sites met logins die je deelt",
@@ -94,8 +97,52 @@ export const messages = {
   "marketplace.app.whatsappTagline": "Je eigen chat en de mensen die je toestaat in WhatsApp",
   "marketplace.app.bitwardenTagline": "Log in op sites met logins uit een gedeelde map",
   "marketplace.app.protonPassTagline": "Log in op sites met logins uit een gedeelde kluis",
+  "marketplace.xApp.title": "X",
+  "marketplace.xApp.tagline": "Reageer op een post op X met @openbot_ en een agent doet het werk",
+  "marketplace.xApp.description":
+    "X voegt één agent toe aan deze server, die ook X heet. Reageer op X op een willekeurige post en noem @openbot_ met wat je wilt: samenvatten, vertalen, een reactie opstellen, een notitie opslaan of een herinnering instellen. De OpenBot-extensie voor Chrome leest de post en stuurt hem naar de X-agent, en X plaatst je reactie zoals gewoonlijk. Het antwoord wacht in de X-chat in OpenBot. De X-agent plaatst nooit iets, liket niets, volgt niemand en stuurt geen berichten op X.",
+  "marketplace.xApp.developer": "OpenBot",
+  "marketplace.xApp.notSetUp": "Niet ingesteld",
+  "marketplace.xApp.setUp": "Instellen",
+  "marketplace.xApp.howTitle": "Zo werkt het",
+  "marketplace.xApp.howReplyTitle": "Reageer op X.",
+  "marketplace.xApp.howReply":
+    "Reageer op een willekeurige post en noem @openbot_ met wat je wilt, bijvoorbeeld “@openbot_ vat dit samen”.",
+  "marketplace.xApp.howSendTitle": "De extensie stuurt het door.",
+  "marketplace.xApp.howSend":
+    "OpenBot voor Chrome leest de post en de posts erboven en stuurt ze naar de X-agent. X plaatst je reactie zoals gewoonlijk.",
+  "marketplace.xApp.howWorkTitle": "X doet het werk.",
+  "marketplace.xApp.howWork": "Het antwoord wacht in de X-chat in OpenBot. Niets van OpenBot verschijnt op X.",
+  "marketplace.xApp.agentTitle": "Agent",
+  "marketplace.xApp.agentDescription": "X beantwoordt elke post die je vanaf X stuurt in een eigen chat.",
+  "marketplace.xApp.extensionTitle": "In Chrome",
+  "marketplace.xApp.extensionDescription": "X werkt alleen via de OpenBot-extensie voor Chrome.",
+  "marketplace.xApp.extensionName": "OpenBot voor Chrome",
+  "marketplace.xApp.extensionNote":
+    "Open het zijpaneel en log in op deze server. De extensie leest een post alleen als je reageert met @openbot_.",
+  "marketplace.xApp.getExtension": "Extensie ophalen",
+  "marketplace.xApp.stepExtension": "Extensie",
+  "marketplace.xApp.stepAgent": "Agent",
+  "marketplace.xApp.next": "Volgende",
+  "marketplace.xApp.extensionStepTitle": "OpenBot toevoegen aan Chrome",
+  "marketplace.xApp.extensionStepDescription":
+    "De extensie leest een post op X als je reageert met @openbot_ en stuurt hem naar deze server.",
+  "marketplace.xApp.extensionStepStore": "Open de OpenBot-pagina in de Chrome Web Store",
+  "marketplace.xApp.extensionStepAdd": "Klik op “Toevoegen aan Chrome”",
+  "marketplace.xApp.extensionStepSignIn": "Open het OpenBot-zijpaneel en log in op deze server",
+  "marketplace.xApp.agentStepTitle": "De X-agent toevoegen",
+  "marketplace.xApp.agentStepDescription":
+    "X krijgt de posts die je vanaf X stuurt. OpenBot voegt hem toe aan deze server.",
+  "marketplace.xApp.agentDoesReceive": "Krijgt elke post waarop je op X reageert met @openbot_",
+  "marketplace.xApp.agentDoesWork":
+    "Vat samen, vertaalt, stelt reacties op, slaat notities op en stelt herinneringen in",
+  "marketplace.xApp.agentDoesNoPost": "Plaatst nooit iets op X: het antwoord wacht in zijn chat",
+  "marketplace.xApp.addAgent": "Agent toevoegen",
+  "marketplace.xApp.doneTitle": "X is klaar",
+  "marketplace.xApp.doneDescription": "Reageer op een post op X en noem @openbot_. Het antwoord wacht in de X-chat.",
   "marketplace.app.onePasswordCategory": "Beheer van logins en inloggegevens",
   "marketplace.app.yourApps": "Jouw apps",
+  "marketplace.app.off": "Uit",
   "marketplace.app.addCustom": "Eigen toevoegen",
   "marketplace.app.server": "Server",
   "marketplace.app.command": "Opdracht",
@@ -110,7 +157,16 @@ export const messages = {
   "marketplace.app.remove.action": "Verwijderen",
   "marketplace.app.remove.confirmTitle": "{name} verwijderen?",
   "marketplace.app.remove.keep": "Behouden",
+  "marketplace.app.replace.title": "{server} vervangen?",
+  "marketplace.app.replace.description":
+    "Je hebt al een server met de naam {server}, maar dat is niet {name}. Vervangen door {name}? Het adres en de opgeslagen sleutels worden verwijderd.",
+  "marketplace.app.replace.action": "Vervangen",
   "marketplace.app.connection": "Verbinding",
+  "marketplace.app.access.use": "Mag gebruiken",
+  "marketplace.app.access.noAgents": "Geen agents",
+  "marketplace.app.access.agentsOf": "Agents die {name} mogen gebruiken",
+  "marketplace.app.access.chooseAgents": "{name}: {summary}. Agents kiezen",
+  "marketplace.app.access.level": "Toegang van {role} tot {name}",
   "marketplace.app.setup.account": "Log via de browser in met je {name}-account.",
   "marketplace.app.setup.key": "Vereist een API-sleutel van je {name}-account.",
   "marketplace.app.setup.keySaved": "{field} opgeslagen op {host}.",
@@ -118,6 +174,11 @@ export const messages = {
   "marketplace.app.setup.desktop": "Draait in de desktop-app van {name} op {address}.",
   "marketplace.app.setup.desktopConnected": "Verbonden met {address}.",
   "marketplace.app.setup.open": "Geen login of sleutel nodig.",
+  "marketplace.app.blocked.update":
+    "{host} draait een oudere OpenBot-versie die geen apps kan koppelen. Werk OpenBot op {host} bij, of vraag de eigenaar dat te doen.",
+  "marketplace.app.blocked.member":
+    "Alleen een eigenaar of beheerder van {host} kan daar apps koppelen. Vraag een van hen om {name} te koppelen, of om OpenBot op {host} bij te werken zodat leden apps kunnen koppelen.",
+  "marketplace.app.blocked.mac": "{name} werkt alleen op een Mac waarop OpenBot draait.",
   "marketplace.app.connectAgain": "Opnieuw koppelen",
   "marketplace.app.automation.askOnInstall": "Bij installatie macOS om toegang vragen",
   "marketplace.app.automation.title": "Toegang tot Apple-apps",
@@ -147,6 +208,39 @@ export const messages = {
   "marketplace.plugin.aave.prompt.usdcRates": "Wat levert nu meer op voor USDC: Aave V3 of V4 op Ethereum?",
   "marketplace.plugin.aave.prompt.healthFactor":
     "Wat is de health factor van 0x0a42b2f3a0d54157dbd7cc346335a4f1909fc02c, en hoe ver is die van liquidatie?",
+  "marketplace.plugin.t3Code.tagline": "Start en volg T3 Code-threads",
+  "marketplace.plugin.t3Code.description":
+    "Agents starten T3 Code-threads in je projecten, wachten erop en lezen hun resultaten. T3 Code bepaalt wat OpenBot mag: Read only, Supervised of Full access.",
+  "marketplace.plugin.t3Code.app": "Threads, projecten en modellen van een T3 Code-omgeving.",
+  "marketplace.plugin.t3Code.prompt.launch": "Start in mijn project een T3 Code-thread die de falende test oplost.",
+  "marketplace.plugin.t3Code.prompt.wait":
+    "Wacht tot mijn T3 Code-threads klaar zijn en vertel me welke een antwoord nodig hebben.",
+  "marketplace.plugin.t3Code.prompt.list": "Welke T3 Code-threads draaien er nu?",
+  "marketplace.t3Code.steps": "Stappen",
+  "marketplace.t3Code.step.where": "Locatie",
+  "marketplace.t3Code.step.signIn": "Inloggen",
+  "marketplace.t3Code.step.agents": "Agents",
+  "marketplace.t3Code.where.title": "Waar draait T3 Code?",
+  "marketplace.t3Code.where.description": "OpenBot maakt verbinding met de MCP-server van die T3 Code.",
+  "marketplace.t3Code.where.choice": "Waar T3 Code draait",
+  "marketplace.t3Code.where.here": "Deze computer",
+  "marketplace.t3Code.where.server": "Server {name}",
+  "marketplace.t3Code.where.found": "Gevonden",
+  "marketplace.t3Code.where.looking": "Zoeken",
+  "marketplace.t3Code.where.notRunning": "Niet actief",
+  "marketplace.t3Code.where.foundHint": "{address} · versie {version}",
+  "marketplace.t3Code.where.notRunningHint": "Open T3 Code op deze computer om het hier te gebruiken.",
+  "marketplace.t3Code.where.notRunningServerHint": "Start T3 Code op {name} om het daar te gebruiken.",
+  "marketplace.t3Code.where.other": "Andere computer",
+  "marketplace.t3Code.where.otherHint": "Gebruik de MCP-URL uit T3 Code › Settings › Sharing & access.",
+  "marketplace.t3Code.where.address": "MCP-URL",
+  "marketplace.t3Code.where.invalid": "Plak de MCP-URL die T3 Code toont.",
+  "marketplace.t3Code.where.notSecure":
+    "Inloggen vereist een https-adres. Zet T3 Connect aan in T3 Code en gebruik de MCP-URL daarvan.",
+  "marketplace.t3Code.agents.title": "Kies de agents die T3 Code gebruiken",
+  "marketplace.t3Code.agents.description":
+    "Alleen deze agents krijgen de T3 Code-tools. Je kunt dit later op deze pagina wijzigen.",
+  "marketplace.t3Code.agents.label": "Agents die T3 Code kunnen gebruiken",
   "marketplace.plugin.canva.tagline": "Ontwerpen, assets en exports",
   "marketplace.plugin.canva.description":
     "Met Canva maak en bewerk je ontwerpen met woorden, doorzoek je je eigen ontwerpbibliotheek, upload en orden je assets, exporteer je in het formaat dat een kanaal nodig heeft en plaats je opmerkingen waar het werk is. Elke gebruiker logt in met een eigen Canva-account, en de agent kan doen wat dat account kan.",
@@ -184,6 +278,27 @@ export const messages = {
     "Zoek in mijn Cobrain-notities wat we over de prijzen hebben besloten.",
   "marketplace.plugin.cobrain.prompt.saveNote":
     "Sla een notitie op in Cobrain met wat we vandaag hebben gedaan en wat er nog moet.",
+  "marketplace.plugin.honcho.tagline": "Je geheugen in al je AI-tools",
+  "marketplace.plugin.honcho.description":
+    "Honcho van Plastic Labs geeft agents een langetermijngeheugen over jou dat andere gekoppelde AI-tools kunnen delen. Agents slaan op wat ze leren, en Honcho redeneert erover om een model te maken van je voorkeuren, doelen en manier van werken. Agents stellen het vragen voordat ze beginnen. OpenBot-agents hebben ook hun eigen geheugen; Honcho is het geheugen dat je naar andere tools volgt. Berichten die agents opslaan, gaan naar je Honcho-account.",
+  "marketplace.plugin.honcho.app":
+    "Langetermijngeheugen in je Honcho-werkruimten opslaan en bevragen via één MCP-server.",
+  "marketplace.plugin.honcho.prompt.recall": "Vraag Honcho voordat we beginnen wat het weet over hoe ik graag werk.",
+  "marketplace.plugin.honcho.prompt.save": "Sla de beslissingen uit deze thread op in Honcho.",
+  "marketplace.plugin.honcho.prompt.preferences":
+    "Wat zegt Honcho over mijn schrijfstijl? Gebruik het voor dit concept.",
+  "marketplace.plugin.honcho.hint.apiKey": "Maak een sleutel op app.honcho.dev.",
+  "marketplace.plugin.hindsight.tagline": "Geheugen dat leert met de tijd",
+  "marketplace.plugin.hindsight.description":
+    "Hindsight van Vectorize geeft agents een langetermijngeheugen in Hindsight Cloud. Agents onthouden feiten en gebeurtenissen, halen ze op naar betekenis, tijd en entiteit, en denken erover na om mentale modellen te vormen. Herinneringen staan in banken, en agents kunnen een bank maken voor elk project of elke persoon. OpenBot-agents hebben ook hun eigen geheugen; Hindsight is het geheugen dat andere gekoppelde AI-tools kunnen delen. Wat agents onthouden, gaat naar je Hindsight Cloud-account.",
+  "marketplace.plugin.hindsight.app":
+    "Herinneringen in je Hindsight Cloud-banken onthouden, ophalen en overdenken via één MCP-server.",
+  "marketplace.plugin.hindsight.prompt.recall":
+    "Haal voordat we beginnen uit Hindsight op wat we over dit project weten.",
+  "marketplace.plugin.hindsight.prompt.retain": "Onthoud de beslissingen en open vragen uit deze thread in Hindsight.",
+  "marketplace.plugin.hindsight.prompt.reflect":
+    "Denk na over mijn herinneringen in Hindsight: welke patronen zie je in mijn werk van de afgelopen maand?",
+  "marketplace.plugin.hindsight.hint.apiKey": "Maak een sleutel op de pagina Connect van Hindsight Cloud.",
   "marketplace.plugin.figma.tagline": "Ontwerpen en prototypes",
   "marketplace.plugin.figma.description":
     "Met Figma kunnen agents ontwerpbestanden lezen, componenten, stijlen en variabelen inspecteren en productiespecificaties aan ontwikkelaars overdragen. Het koppelt met de MCP-server in de Figma-desktopapp op deze computer. De server kan alleen ontwerpen lezen; ondersteuning voor schrijven komt eraan.",
@@ -213,6 +328,16 @@ export const messages = {
     "Maak met Higgsfield een productfoto van een keramische mok op een houten tafel.",
   "marketplace.plugin.higgsfield.prompt.clip":
     "Maak met Higgsfield een video van 5 seconden met golven bij zonsondergang.",
+  "marketplace.plugin.sunra.tagline": "AI-afbeeldingen, -video's, -audio en 3D",
+  "marketplace.plugin.sunra.description":
+    "Met Sunra maken agents afbeeldingen, video's, audio en 3D-modellen met modellen zoals GPT Image, Nano Banana, Seedream, FLUX, Seedance, Kling en Veo, controleren ze het creditsaldo en halen ze de resultaten op. Resultaten komen in een project in het Sunra-account van de gebruiker. Elke gebruiker meldt zich in de browser aan bij een eigen Sunra-account. Sunra noemt eerst de kosten van elke generatie en gebruikt pas na bevestiging credits van dat account.",
+  "marketplace.plugin.sunra.app":
+    "Afbeeldingen, video, audio en 3D genereren, credits en resultaten, via de MCP-server van Sunra met aanmelden in de browser.",
+  "marketplace.plugin.sunra.prompt.balance": "Hoeveel Sunra-credits heb ik?",
+  "marketplace.plugin.sunra.prompt.poster":
+    "Maak met Sunra een poster van een nachtmarkt in de regen, in staand formaat.",
+  "marketplace.plugin.sunra.prompt.clip":
+    "Maak met Sunra een video van 5 seconden van een papieren bootje op een rivier. Vertel me eerst wat het kost.",
   "marketplace.plugin.elevenlabs.tagline": "Spraak, stemmen en spraakagenten",
   "marketplace.plugin.elevenlabs.description":
     "Met ElevenLabs zetten agenten tekst om in spraak, werken ze met stemmen, en maken, testen en bekijken ze ElevenLabs-spraakagenten en hun gesprekken. Gegenereerde audio komt terug als een kortlevende downloadlink. Elke gebruiker meldt zich in de browser aan bij een eigen ElevenLabs-account, en elke generatie gebruikt credits van dat account.",
@@ -344,8 +469,7 @@ export const messages = {
   "marketplace.plugin.obsidian.prompt.save": "Sla deze beslissing op als nieuwe notitie in mijn kluis.",
   "marketplace.plugin.obsidian.prompt.log":
     "Voeg een samenvatting van het werk van vandaag toe aan mijn notitie Work log.",
-  "marketplace.plugin.obsidian.hint.apiKey":
-    "Open in Obsidian Settings > Local REST API. Kopieer de API-sleutel en zet “Enable non-encrypted (HTTP) server” aan.",
+  "marketplace.plugin.obsidian.hint.apiKey": "Open in Obsidian Settings > Local REST API en kopieer de API-sleutel.",
   "marketplace.plugin.resend.tagline": "Transactionele e-mail",
   "marketplace.plugin.resend.description":
     "Met Resend kunnen agents transactionele e-mail versturen en de bezorging controleren via één API. Een API-sleutel uit het Resend-dashboard gaat als één omgevingsvariabele naar de lokale server.",
@@ -357,27 +481,46 @@ export const messages = {
     "Stel een e-mail op voor het opnieuw instellen van een wachtwoord in de nieuwe flow.",
   "marketplace.plugin.omnisend.tagline": "E-mail- en sms-marketing",
   "marketplace.plugin.omnisend.description":
-    "Met Omnisend lezen agents rapporten van campagnes en formulieren, vinden ze contacten en segmenten, en maken en bewerken ze campagnes, automatiseringen, e-mailsjablonen, formulieren en producten. Elke gebruiker meldt zich in de browser aan bij een eigen Omnisend-account en kiest het toegangsniveau op het toestemmingsscherm. Met schrijftoegang kunnen agents ook campagnes versturen en gegevens verwijderen. Kies alleen-lezen toegang als agents alleen rapporten nodig hebben.",
+    "Met Omnisend lezen agents rapporten van campagnes en formulieren, vinden ze contacten en segmenten, en maken en bewerken ze campagnes, automatiseringen, e-mailsjablonen, formulieren en producten. Elke gebruiker maakt verbinding met een API-sleutel uit het eigen Omnisend-account. Agents kunnen doen wat de sleutel toestaat, ook campagnes versturen en gegevens verwijderen.",
   "marketplace.plugin.omnisend.app":
-    "Campagnes, automatiseringen, contacten, segmenten, formulieren en rapporten, via de MCP-server van Omnisend met aanmelding in de browser.",
+    "Campagnes, automatiseringen, contacten, segmenten, formulieren en rapporten, via de MCP-server van Omnisend met een API-sleutel.",
   "marketplace.plugin.omnisend.prompt.lastCampaign":
     "Hoe presteerden de campagnes van vorige week ten opzichte van de week ervoor?",
   "marketplace.plugin.omnisend.prompt.segment":
     "Hoeveel contacten zitten er in het VIP-segment, en hoe is dat deze maand veranderd?",
   "marketplace.plugin.omnisend.prompt.draftCampaign":
     "Maak een concept van een campagne voor de nieuwe collectie, maar verstuur die niet.",
-  "marketplace.plugin.composio.tagline": "Veel apps via je eigen Composio-link",
+  "marketplace.plugin.postiz.tagline": "Socialemediaplanning",
+  "marketplace.plugin.omnisend.hint.apiKey": "Open in Omnisend Store settings > API keys en maak een sleutel.",
+  "marketplace.plugin.postiz.description":
+    "Met Postiz kunnen agents je socialemediakanalen tonen en berichten opstellen, inplannen en publiceren op meer dan 30 netwerken, zoals X, LinkedIn, Instagram en TikTok. Agents kunnen ook media uploaden en AI-afbeeldingen en -video's maken. Log in de browser in op je Postiz-account, of plak de API-sleutel uit Settings › Developers in Postiz. Alle cloudabonnementen van Postiz bevatten API-toegang. Agents kunnen een bericht direct publiceren, dus controleer elk bericht voordat je het goedkeurt.",
+  "marketplace.plugin.postiz.app":
+    "Kanalen, concepten, ingeplande berichten en media, via de MCP-server van Postiz met inloggen in de browser of een API-sleutel.",
+  "marketplace.plugin.postiz.prompt.channels": "Welke socialemediakanalen zijn met Postiz verbonden?",
+  "marketplace.plugin.postiz.prompt.week": "Welke berichten zijn voor volgende week ingepland?",
+  "marketplace.plugin.postiz.prompt.draft":
+    "Stel een LinkedIn-bericht op over onze nieuwe release, maar plan het niet in.",
+  "marketplace.plugin.trypost.tagline": "Social media inplannen",
+  "marketplace.plugin.trypost.description":
+    "Met TryPost kunnen agents je gekoppelde kanalen tonen en berichten opstellen, inplannen, in de wachtrij zetten en publiceren op X, LinkedIn, Instagram, Facebook, TikTok, YouTube, Threads, Bluesky, Mastodon, Pinterest en meer. Agents kunnen ook analyses lezen, ideeën en goedkeuringen beheren en publicatietijden instellen. Log via de browser in op je TryPost-account en kies een werkruimte. Agents kunnen een bericht direct publiceren, dus controleer elk bericht voordat je het goedkeurt.",
+  "marketplace.plugin.trypost.app":
+    "Kanalen, berichten, wachtrij, ideeën en analyses, via de MCP-server van TryPost met inloggen in de browser.",
+  "marketplace.plugin.trypost.prompt.week": "Welke berichten staan deze week gepland?",
+  "marketplace.plugin.trypost.prompt.draft":
+    "Stel een LinkedIn-bericht op over onze nieuwe release, maar plan het niet in.",
+  "marketplace.plugin.trypost.prompt.analytics":
+    "Welke van mijn berichten van vorige maand kregen de meeste interactie?",
+  "marketplace.plugin.composio.tagline": "Gmail, Slack, GitHub en meer dan 1000 andere apps",
   "marketplace.plugin.composio.description":
-    "Composio koppelt agents met Gmail, Slack, GitHub en honderden andere apps via één MCP-server. Koppel de apps die je wilt in je Composio-account en plak hier de MCP-URL en API-sleutel ervan.",
+    "Composio koppelt je agents via één MCP-server met Gmail, Slack, GitHub en meer dan 1000 andere apps. Log in met je Composio-account. Als een agent een app nodig heeft, vraagt hij je die app te koppelen.",
   "marketplace.plugin.composio.app":
-    "De apps die je toevoegt aan je Composio-MCP-server, via de link uit je Composio-account.",
+    "De apps die je koppelt in je Composio-account. Een agent vraagt je een app te koppelen wanneer hij die nodig heeft.",
   "marketplace.plugin.composio.prompt.inbox":
     "Vat mijn ongelezen e-mail samen en stel antwoorden op voor de dringende.",
   "marketplace.plugin.composio.prompt.handoff": "Plaats een samenvatting van deze pull request in ons teamkanaal.",
   "marketplace.plugin.composio.prompt.apps": "Welke apps en acties kun je via Composio gebruiken?",
-  "marketplace.plugin.composio.hint.url": "De URL van een MCP-server in je Composio-account",
   "marketplace.plugin.composio.hint.apiKey":
-    "Je vindt deze in je Composio-account, onder Settings > Sessions & API Key.",
+    "Gebruik de Composio Connect-sleutel die met ck_ begint. Je vindt deze in je Composio-account, onder Settings > Sessions & API Key. Een projectsleutel die met ak_ begint, werkt hier niet, omdat die een eigen sessieadres nodig heeft.",
   "marketplace.plugin.neon.tagline": "Postgres-projecten, branches en migraties",
   "marketplace.plugin.neon.description":
     "Met Neon kunnen agents projecten en branches tonen, SQL uitvoeren, tabelschema’s lezen, schemawijzigingen testen op een tijdelijke branch, trage query’s vinden en de Neon-documentatie doorzoeken. Elke gebruiker logt via de browser in met een eigen Neon-account en kan bij het autoriseren alleen-lezentoegang kiezen. Met volledige toegang kunnen agents SQL uitvoeren die data wijzigt of verwijdert, en branches, databases en projecten maken, resetten of verwijderen. Neon raadt de MCP-server aan voor ontwikkeling en testen, niet voor productiedatabases.",
@@ -454,15 +597,72 @@ export const messages = {
   "marketplace.plugin.trello.prompt.myCards": "Welke Trello-kaarten zijn aan mij toegewezen?",
   "marketplace.plugin.trello.prompt.board": "Vat samen wat er onderhanden is op mijn Trello-bord.",
   "marketplace.plugin.trello.prompt.newCards": "Zet deze actiepunten als kaarten op mijn Trello-bord.",
-  "marketplace.plugin.clickup.tagline": "Taken, docs en teamupdates",
+  "marketplace.plugin.gmail.tagline": "E-mail zoeken, concepten en labels",
+  "marketplace.plugin.gmail.description":
+    "Met Gmail kunnen agents e-mailgesprekken en berichten zoeken en lezen, concepten schrijven, labels toevoegen en verwijderen, labels maken, e-mail naar de prullenbak verplaatsen en terugzetten, en e-mail als spam markeren. Agents versturen e-mail alleen met toestemming: ze schrijven een concept, OpenBot toont de ontvangers, het onderwerp en de tekst, en de e-mail gaat pas weg als de servereigenaar of een beheerder op Versturen drukt. Agents kunnen e-mail niet definitief verwijderen. Dit is de officiële MCP-server van Google voor Gmail, die in Developer Preview is. Elke gebruiker logt via de browser in met een eigen Google-account en geeft toegang op het toestemmingsscherm van Google. OpenBot heeft een eigen Google-inlogapp, dus de gebruiker hoeft niets in Google Cloud in te stellen. Een e-mail van iemand anders kan instructies voor de agent bevatten, dus controleer wat de agent doet nadat hij onbetrouwbare e-mail heeft gelezen.",
+  "marketplace.plugin.gmail.app":
+    "E-mail zoeken, concepten, labels en prullenbak, via de Gmail-MCP-server van Google met inloggen in de browser.",
+  "marketplace.plugin.gmail.prompt.unread": "Vat mijn ongelezen e-mail van vandaag samen.",
+  "marketplace.plugin.gmail.prompt.thread":
+    "Geef de ongelezen nieuwsbrieven van deze week het label Nieuwsbrieven en verplaats ze naar de prullenbak.",
+  "marketplace.plugin.gmail.prompt.draft": "Schrijf een concept-antwoord op de nieuwste e-mail van mijn manager.",
+  "marketplace.plugin.googleDrive.tagline": "Bestanden zoeken, lezen en toevoegen",
+  "marketplace.plugin.googleDrive.description":
+    "Met Google Drive kunnen agents bestanden zoeken, recente bestanden tonen, de inhoud en details van bestanden lezen, zien wie toegang tot een bestand heeft, en bestanden maken en kopiëren. Agents kunnen alle bestanden lezen die de gebruiker kan openen. Ze kunnen bestanden maken en elk bestand kopiëren dat ze kunnen lezen. De Drive-server van Google heeft geen tool die een bestand wijzigt, verplaatst of verwijdert. Dit is de officiële MCP-server van Google voor Google Drive, die in Developer Preview is. Elke gebruiker logt via de browser in met een eigen Google-account en geeft toegang op het toestemmingsscherm van Google. OpenBot heeft een eigen Google-inlogapp, dus de gebruiker hoeft niets in Google Cloud in te stellen. Een bestand van iemand anders kan instructies voor de agent bevatten, dus controleer wat de agent doet nadat hij een onbetrouwbaar bestand heeft gelezen.",
+  "marketplace.plugin.googleDrive.app":
+    "Bestanden zoeken, lezen en maken, via de Drive-MCP-server van Google met inloggen in de browser.",
+  "marketplace.plugin.googleDrive.prompt.find": "Zoek het marketingplan in mijn Google Drive en vat het samen.",
+  "marketplace.plugin.googleDrive.prompt.recent": "Toon de bestanden die ik het laatst in Google Drive heb gebruikt.",
+  "marketplace.plugin.googleDrive.prompt.access":
+    "Maak een kopie van het budgetbestand in mijn Google Drive voor volgend jaar.",
+  "marketplace.plugin.googleDocs.tagline": "Documenten lezen en bewerken",
+  "marketplace.plugin.googleDocs.description":
+    "Met Google Docs kunnen agents documenten lezen en de inhoud wijzigen. Agents kunnen alle documenten lezen die de gebruiker kan openen, en de documenten bewerken die de gebruiker kan bewerken. Dit is de officiële MCP-server van Google voor Google Docs, die in Developer Preview is. Elke gebruiker logt via de browser in met een eigen Google-account en geeft toegang op het toestemmingsscherm van Google. OpenBot heeft een eigen Google-inlogapp, dus de gebruiker hoeft niets in Google Cloud in te stellen. Een document van iemand anders kan instructies voor de agent bevatten, dus controleer wat de agent doet nadat hij een onbetrouwbaar document heeft gelezen.",
+  "marketplace.plugin.googleDocs.app":
+    "Documenten lezen en bewerken, via de Docs-MCP-server van Google met inloggen in de browser.",
+  "marketplace.plugin.googleDocs.prompt.summarize": "Vat de open vragen in mijn document met het lanceringsplan samen.",
+  "marketplace.plugin.googleDocs.prompt.edit":
+    "Zet een korte samenvatting bovenaan mijn document met vergadernotities.",
+  "marketplace.plugin.googleDocs.prompt.review": "Zoek onduidelijke zinnen in mijn document met het projectvoorstel.",
+  "marketplace.plugin.googleSheets.tagline": "Spreadsheets lezen en bijwerken",
+  "marketplace.plugin.googleSheets.description":
+    "Met Google Sheets kunnen agents spreadsheets en celwaarden lezen, waarden en formules schrijven, rijen en kolommen toevoegen, en spreadsheets wijzigen. Agents kunnen alle spreadsheets lezen die de gebruiker kan openen, en de spreadsheets wijzigen die de gebruiker kan bewerken. Dit is de officiële MCP-server van Google voor Google Sheets, die in Developer Preview is. Elke gebruiker logt via de browser in met een eigen Google-account en geeft toegang op het toestemmingsscherm van Google. OpenBot heeft een eigen Google-inlogapp, dus de gebruiker hoeft niets in Google Cloud in te stellen. Een spreadsheet van iemand anders kan instructies voor de agent bevatten, dus controleer wat de agent doet nadat hij een onbetrouwbare spreadsheet heeft gelezen.",
+  "marketplace.plugin.googleSheets.app":
+    "Spreadsheetwaarden, formules en wijzigingen, via de Sheets-MCP-server van Google met inloggen in de browser.",
+  "marketplace.plugin.googleSheets.prompt.summarize": "Vat de totalen in mijn budgetspreadsheet samen.",
+  "marketplace.plugin.googleSheets.prompt.addRows":
+    "Zet deze uitgaven als nieuwe rijen in mijn spreadsheet met uitgaven.",
+  "marketplace.plugin.googleSheets.prompt.formula":
+    "Voeg aan mijn verkoopspreadsheet een kolom toe met het totaal van elke rij.",
+  "marketplace.plugin.googleSlides.tagline": "Presentaties lezen en bewerken",
+  "marketplace.plugin.googleSlides.description":
+    "Met Google Slides lezen agents presentaties, dia's en miniaturen van dia's, en wijzigen ze de inhoud van een presentatie: dia's, tekst, vormen en afbeeldingen toevoegen, wijzigen en verwijderen. Agents kunnen alle presentaties lezen die de gebruiker kan openen, en de presentaties bewerken die de gebruiker kan bewerken. De Slides-server van Google heeft geen tool die een presentatie maakt of verwijdert. Dit is de officiële MCP-server van Google voor Google Slides, die in Developer Preview is. Elke gebruiker meldt zich in de browser aan bij een eigen Google-account en keurt de toegang goed op de toestemmingspagina van Google. OpenBot heeft een eigen Google-aanmeldapp, dus de gebruiker hoeft niets in te stellen in Google Cloud. Een presentatie van iemand anders kan instructies voor de agent bevatten, dus controleer wat de agent doet nadat die een niet-vertrouwde presentatie heeft gelezen.",
+  "marketplace.plugin.googleSlides.app":
+    "Presentaties lezen en bewerken via de Slides-MCP-server van Google met aanmelding in de browser.",
+  "marketplace.plugin.googleSlides.prompt.summary": "Vat mijn presentatie van de kwartaalevaluatie dia voor dia samen.",
+  "marketplace.plugin.googleSlides.prompt.agenda":
+    "Voeg na de titeldia van mijn presentatie voor het teamoverleg een dia met de agenda toe.",
+  "marketplace.plugin.googleSlides.prompt.typos":
+    "Zoek en verbeter de spelfouten in mijn presentatie over de productlancering.",
+  "marketplace.plugin.googleCalendar.tagline": "Afspraken, agenda's en vrije tijd",
+  "marketplace.plugin.googleCalendar.description":
+    "Met Google Calendar kunnen agents agenda's tonen, afspraken lezen en zoeken, tijden vinden waarop mensen vrij zijn, afspraken maken, wijzigen en verwijderen, en op uitnodigingen reageren. Dit is de officiële MCP-server van Google voor Google Calendar, die in Developer Preview is. Elke gebruiker logt via de browser in met een eigen Google-account en geeft toegang op het toestemmingsscherm van Google. OpenBot heeft een eigen Google-inlogapp, dus de gebruiker hoeft niets in Google Cloud in te stellen. Een afspraak van iemand anders kan instructies voor de agent bevatten, dus controleer wat de agent doet nadat hij een onbetrouwbare afspraak heeft gelezen.",
+  "marketplace.plugin.googleCalendar.app":
+    "Agenda's, afspraken en vrije tijd, via de Calendar-MCP-server van Google met inloggen in de browser.",
+  "marketplace.plugin.googleCalendar.prompt.today": "Wat staat er vandaag in mijn Google Calendar?",
+  "marketplace.plugin.googleCalendar.prompt.week": "Vat mijn vergaderingen van deze week samen.",
+  "marketplace.plugin.googleCalendar.prompt.freeTime":
+    "Zoek volgende week een vrij uur en zet een vergadering met Alex in mijn agenda.",
+  "marketplace.plugin.clickup.tagline": "Taken, documenten en teamupdates",
   "marketplace.plugin.clickup.description":
-    "Met ClickUp kunnen agents taken, docs, opmerkingen en chats doorzoeken, taken, lijsten en docs maken en bijwerken, opmerkingen plaatsen, chatberichten sturen en tijd registreren. Elke gebruiker meldt zich in de browser aan bij een eigen ClickUp-account. Agents krijgen dezelfde rechten als de gebruiker. Ze kunnen taken naar de prullenbak verplaatsen en opmerkingen verwijderen.",
+    "Met ClickUp kunnen agents taken, documenten, opmerkingen en chat doorzoeken, taken, lijsten en documenten maken en bijwerken, opmerkingen plaatsen, chatberichten sturen en tijd bijhouden. Elke gebruiker logt via de browser in met een eigen ClickUp-account. Agents krijgen dezelfde rechten als de gebruiker. Ze kunnen taken naar de prullenbak verplaatsen en opmerkingen verwijderen.",
   "marketplace.plugin.clickup.app":
-    "Taken, docs, opmerkingen, chat en tijdregistratie, via de MCP-server van ClickUp met aanmelding in de browser.",
-  "marketplace.plugin.clickup.prompt.findTasks": "Zoek mijn open ClickUp-taken die deze week vervallen.",
-  "marketplace.plugin.clickup.prompt.createTask": "Maak een ClickUp-taak van deze actiepunten en wijs die aan mij toe.",
+    "Taken, documenten, opmerkingen, chat en tijdregistratie, via de MCP-server van ClickUp met inloggen in de browser.",
+  "marketplace.plugin.clickup.prompt.findTasks": "Zoek mijn openstaande ClickUp-taken die deze week af moeten zijn.",
+  "marketplace.plugin.clickup.prompt.createTask":
+    "Maak een ClickUp-taak voor deze actiepunten en wijs die aan mij toe.",
   "marketplace.plugin.clickup.prompt.summarizeDoc":
-    "Zoek de nieuwste projectupdate in ClickUp en vat de open vragen samen.",
+    "Zoek de laatste projectupdate in ClickUp en vat de openstaande vragen samen.",
   "marketplace.plugin.coinbase.tagline": "Cryptokoersen, portefeuilles en handel",
   "marketplace.plugin.coinbase.description":
     "Met Coinbase lezen agents koersen, saldi, portefeuilles, orders en kosten in Coinbase Advanced Trade, bekijken en plaatsen ze orders, wisselen ze tussen assets en verplaatsen ze geld tussen portefeuilles. Elke gebruiker meldt zich in de browser aan bij een eigen Coinbase-account. Agents hebben dezelfde rechten als de gebruiker. Orders en omwisselingen gebruiken echt geld, en agents kunnen x402-verzoeken betalen met het USDC-saldo.",
@@ -491,7 +691,6 @@ export const messages = {
   "marketplace.plugin.huggingface.prompt.dataset": "Zoek een dataset met weertijdreeksen en toon de kolommen.",
   "marketplace.auth.apiKey": "API-sleutel",
   "marketplace.auth.personalApiKey": "Persoonlijke API-sleutel",
-  "marketplace.auth.mcpUrl": "MCP-URL",
   "marketplace.auth.createKey": "Sleutel maken",
   "marketplace.skill.doc": "SKILL.md",
   "marketplace.try.in": "Probeer in {name}",
@@ -526,6 +725,14 @@ export const messages = {
   "marketplace.skills.origin.local": "Gemaakt op deze computer",
   "marketplace.skills.origin.workspace": "In de map van deze agent",
   "marketplace.skills.origin.marketplace": "Uit de Marktplaats · versie {version}",
+  "marketplace.skills.origin.github": "Van GitHub · {repository}",
+  "marketplace.skills.github.search": "Zoek, of plak een GitHub-link",
+  "marketplace.skills.github.reading": "Vaardigheden zoeken in de repository",
+  "marketplace.skills.github.trust":
+    "OpenBot heeft vaardigheden van GitHub niet gecontroleerd. Lees een vaardigheid voordat je die toevoegt.",
+  "marketplace.skills.github.source": "GitHub · {repository} op {commit}",
+  "marketplace.skills.github.open": "GitHub",
+  "marketplace.skills.github.openName": "{repository} openen op GitHub",
   "marketplace.skills.status.notAdded": "Niet toegevoegd",
   "marketplace.skills.status.on": "Aan op {agents}",
   "marketplace.skills.agentCount": { one: "{count} agent", other: "{count} agents" },
@@ -559,6 +766,32 @@ export const messages = {
   "marketplace.skills.dialog.full": "Limiet voor vaardigheden bereikt",
   "marketplace.skills.dialog.unread": "Vaardigheden niet gelezen",
   "marketplace.skills.local.gone": "Geen agent heeft deze vaardigheid nu.",
+  "marketplace.skills.library.deleteTitle": "Uit bibliotheek verwijderen",
+  "marketplace.skills.library.deleteDescription":
+    "Verwijdert deze vaardigheid uit de vaardighedenbibliotheek. Agents die haar hebben, verliezen haar ook.",
+  "marketplace.skills.library.confirmTitle": '"{name}" verwijderen?',
+  "marketplace.skills.library.confirmDescription":
+    "De vaardigheid wordt uit de vaardighedenbibliotheek verwijderd. Dit kun je niet ongedaan maken.",
+  "marketplace.skills.library.confirm": "Vaardigheid verwijderen",
+  "marketplace.skills.library.removedFrom": {
+    one: "Verwijderd bij {count} agent",
+    other: "Verwijderd bij {count} agents",
+  },
+  "marketplace.skills.library.unused": "Bij geen enkele agent",
+  "marketplace.skills.library.selectAll": "Alles selecteren",
+  "marketplace.skills.library.deleteCount": { one: "{count} verwijderen", other: "{count} verwijderen" },
+  "marketplace.skills.library.select": "{name} selecteren",
+  "marketplace.skills.library.toDelete": "Te verwijderen vaardigheden",
+  "marketplace.skills.library.confirmManyTitle": {
+    one: "{count} vaardigheid verwijderen?",
+    other: "{count} vaardigheden verwijderen?",
+  },
+  "marketplace.skills.library.confirmManyDescription":
+    "Geen agent heeft deze vaardigheden. Ze worden uit de vaardighedenbibliotheek verwijderd. Dit kun je niet ongedaan maken.",
+  "marketplace.skills.library.confirmMany": {
+    one: "{count} vaardigheid verwijderen",
+    other: "{count} vaardigheden verwijderen",
+  },
   "marketplace.notice.agentAdded": "{name} toegevoegd.",
   "marketplace.notice.agentUpdated": "{name} bijgewerkt.",
   "marketplace.notice.appConnected": "{name} gekoppeld.",
@@ -583,6 +816,7 @@ export const messages = {
   "marketplace.error.installOnHost":
     "Installeer {name} op de computer waarop deze agents draaien: de app ervan vereist inloggen in de browser.",
   "marketplace.error.appInvalid": "{name} kan niet worden toegevoegd: {reason}",
+  "marketplace.error.appNotConnected": "{name} kan niet worden gekoppeld: {reason}",
   "marketplace.error.uninstallNoServer": "Kies een lokale server om een plug-in te verwijderen.",
   "marketplace.error.uninstallPartial": "Een deel van {name} kon niet worden verwijderd. {failures}",
   "marketplace.error.actionFailed": "Kan de marktplaatsactie niet voltooien. Probeer het opnieuw.",

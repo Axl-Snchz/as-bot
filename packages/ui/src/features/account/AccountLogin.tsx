@@ -1,14 +1,17 @@
 import { AppLogo } from "@openbot/brand";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type { AppVariant, CentralAuthIssue, CentralAuthState } from "@openbot/contracts/ipc";
+import { referralCodeFromInput } from "@openbot/contracts/referral";
 import { normalizeEmailAddress, normalizeOneTimeCode } from "@openbot/contracts/validation";
 import type { TranslatedLocale } from "@openbot/i18n";
 import { appLanguageOption } from "@openbot/i18n/languages";
-import { ArrowLeft, Button, ErrorReference, Globe2, Input, Lock, RefreshCw } from "@openbot/ui";
+import { ArrowLeft, Button, Confetti, ErrorReference, Globe2, Input, Lock, RefreshCw } from "@openbot/ui";
 import { errorReference, type UserErrorDetails } from "@openbot/user-errors";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, flush, onCleanup, Show, untrack } from "solid-js";
 import { useText } from "../../text";
+import { HumanCheckFrame } from "./HumanCheckFrame";
+import { InviteCorner } from "./InviteCorner";
 import { OtpInput, type OtpInputStatus } from "./OtpInput";
 
 interface AccountLoginProps {
@@ -16,21 +19,21 @@ interface AccountLoginProps {
   state: CentralAuthState;
   onRetry: () => Promise<void>;
   onRequestEmailCode: (email: string) => Promise<void>;
-  onVerifyEmailCode: (challengeId: string, code: string) => Promise<void>;
+  onVerifyEmailCode: (challengeId: string, code: string, referralCode?: string) => Promise<void>;
   onReset: () => Promise<void>;
-  /** Opens the company sign-in page again: in the browser on desktop, in this tab on the web. */
   onOpenCompanySignIn?: () => Promise<void>;
-  /** A choice under the send button, such as the analytics box of the web app. */
+  onOpenHumanCheck?: (url: string) => Promise<boolean>;
+  embedHumanCheck?: boolean;
   consent?: JSX.Element;
-  /** Fine print under the lock line, such as the Terms of Service notice of the web app. */
   notice?: JSX.Element;
-  /** The language the screen is in. The button that opens the language choice again shows its name. */
   language?: TranslatedLocale;
-  /** Opens the language choice again, so a reader who chose a language they cannot read can leave it. */
   onChangeLanguage?: () => void;
+  inviteField?: boolean;
+  initialInviteCode?: string | undefined;
+  revealed?: boolean;
 }
 
-type PendingAction = "retry" | "send" | "check" | "verify" | "resend" | "reset" | "company";
+type PendingAction = "retry" | "send" | "check" | "verify" | "resend" | "reset" | "company" | "humanCheck";
 type LoginStep = "email" | "code" | "company";
 type LoginTransition = "none" | "forward" | "back";
 
@@ -50,11 +53,21 @@ const UNCERTAIN_EMAIL_DELIVERY_ISSUES = new Set([
 const PRODUCT_NAME = "OpenBot";
 const EMAIL_PLACEHOLDER = "you@example.com";
 const EMAIL_MARKER = "\u0000";
+const HOUR_SECONDS = 60 * 60;
+const DAY_SECONDS = 24 * HOUR_SECONDS;
+const LONG_WAIT_DAY_THRESHOLD_SECONDS = 2 * DAY_SECONDS;
 
 export function AccountLogin(props: AccountLoginProps) {
   const { t, sourceText } = useText();
   const [email, setEmail] = createSignal("");
   const [code, setCode] = createSignal("");
+  const [inviteCode, setInviteCode] = createSignal(
+    untrack(() => (props.initialInviteCode ? referralCodeFromInput(props.initialInviteCode) : null)),
+  );
+  let sentInviteCode: string | undefined;
+  const [bursts, setBursts] = createSignal<{ origin: Element | undefined }[]>([]);
+  let burstTimer: number | undefined;
+  let screen: HTMLElement | undefined;
   const [presentedEmailError, setPresentedEmailError] = createSignal<string | null>(null);
   const [emailErrorActive, setEmailErrorActive] = createSignal(false);
   const [emailShaking, setEmailShaking] = createSignal(false);
@@ -63,6 +76,7 @@ export function AccountLogin(props: AccountLoginProps) {
   const [pendingAction, setPendingAction] = createSignal<PendingAction | null>(null);
   const [issueVisible, setIssueVisible] = createSignal(true);
   const [issueBlockedUntil, setIssueBlockedUntil] = createSignal(0);
+  const [humanCheckFrameUrl, setHumanCheckFrameUrl] = createSignal<string | null>(null);
   const [now, setNow] = createSignal(Date.now());
   const [loginTransition, setLoginTransition] = createSignal<LoginTransition>("none");
   let emailInput: HTMLInputElement | undefined;
@@ -71,11 +85,24 @@ export function AccountLogin(props: AccountLoginProps) {
   let emailMessageTimer: number | undefined;
 
   onCleanup(clearEmailErrorTimers);
+  onCleanup(() => window.clearTimeout(burstTimer));
 
-  // `now()` exists for the two countdowns below and nothing else, so the clock
-  // runs only while one of them is on screen. Arming it at creation instead
-  // woke the view once a second for its whole life, including the ordinary case
-  // where there is nothing to count down.
+  let linkCelebrated = !untrack(() => props.inviteField && inviteCode());
+  createEffect(
+    () => props.revealed ?? true,
+    (revealed) => {
+      if (!revealed || linkCelebrated) return;
+      linkCelebrated = true;
+      celebrate(screen?.querySelector(".account-login-logo") ?? undefined);
+    },
+  );
+
+  function celebrate(origin: Element | undefined): void {
+    setBursts([{ origin }]);
+    window.clearTimeout(burstTimer);
+    burstTimer = window.setTimeout(() => setBursts([]), 2_400);
+  }
+
   const countdownUntil = createMemo(() => {
     const resendAt = props.state.status === "code_sent" ? props.state.resendAvailableAt : 0;
     return Math.max(resendAt, issueBlockedUntil());
@@ -88,8 +115,6 @@ export function AccountLogin(props: AccountLoginProps) {
       if (until <= Date.now()) return;
       const clock = window.setInterval(() => {
         setNow(Date.now());
-        // Stop at the deadline rather than wait for the next state change: the
-        // label has reached zero and no later tick can change it.
         if (Date.now() >= until) window.clearInterval(clock);
       }, 1_000);
       return () => window.clearInterval(clock);
@@ -120,6 +145,8 @@ export function AccountLogin(props: AccountLoginProps) {
     if (props.state.status !== "code_sent") return 0;
     return secondsUntil(Math.max(props.state.resendAvailableAt, issueBlockedUntil()), now());
   };
+  const humanCheckUrl = () =>
+    props.onOpenHumanCheck || props.embedHumanCheck ? displayedIssue()?.humanCheckUrl : undefined;
   const emailRetryIn = () => {
     const issue = currentIssue();
     return issue?.retryAfterSeconds ? secondsUntil(issueBlockedUntil(), now()) : 0;
@@ -135,12 +162,26 @@ export function AccountLogin(props: AccountLoginProps) {
         ? t("account.login.checkAgainIn", { time: formatTimer(retryIn) })
         : t("account.login.checkDelivery");
     }
-    return retryIn > 0 ? t("account.login.tryAgainIn", { time: formatTimer(retryIn) }) : t("account.login.sendCode");
+    return retryIn > 0 ? tryAgainLabel(retryIn) : t("account.login.sendCode");
+  };
+  const tryAgainLabel = (seconds: number) => {
+    if (seconds > LONG_WAIT_DAY_THRESHOLD_SECONDS)
+      return t("account.login.tryAgainInDays", { count: Math.ceil(seconds / DAY_SECONDS) });
+    if (seconds > HOUR_SECONDS) return t("account.login.tryAgainInHours", { count: Math.ceil(seconds / HOUR_SECONDS) });
+    return t("account.login.tryAgainIn", { time: formatTimer(seconds) });
+  };
+  const resendWaitLabel = (key: "account.login.sendNewCodeIn" | "account.login.resendIn") => {
+    const seconds = resendAvailableIn();
+    return seconds > HOUR_SECONDS ? tryAgainLabel(seconds) : t(key, { time: formatTimer(seconds) });
   };
   const emailBusy = () =>
     pendingAction() === "send" || pendingAction() === "check" || props.state.status === "signing_in";
   const codeBusy = () => pendingAction() === "verify";
   const resendBusy = () => pendingAction() === "resend";
+  const emailSuggestion = () => {
+    const issue = displayedIssue();
+    return issue?.code === "invalid_email" ? issue.suggestion : undefined;
+  };
   const formIssue = createMemo(() => {
     const issue = displayedIssue();
     return issue && !FIELD_ISSUES.has(issue.code) ? issue : undefined;
@@ -162,7 +203,7 @@ export function AccountLogin(props: AccountLoginProps) {
     const [before = "", after = ""] = t("account.login.codeSent", { email: EMAIL_MARKER }).split(EMAIL_MARKER);
     return [before, after] as const;
   };
-  // Only on a settled email step: a code in flight belongs to the screen that sent it.
+  const emailFormShown = () => !connecting() && !unavailable() && loginStep() === "email";
   const languageButtonShown = () =>
     (props.state.status === "signed_out" || props.state.status === "error") && pendingAction() === null;
   const otpStatus = (): OtpInputStatus => {
@@ -185,6 +226,7 @@ export function AccountLogin(props: AccountLoginProps) {
     (issue) => {
       setNow(Date.now());
       setIssueVisible(true);
+      setHumanCheckFrameUrl(null);
       setIssueBlockedUntil(issue?.retryAfterSeconds ? Date.now() + issue.retryAfterSeconds * 1_000 : 0);
       if (issue?.code === "invalid_email") showEmailError(sourceText(issue.message));
     },
@@ -271,10 +313,6 @@ export function AccountLogin(props: AccountLoginProps) {
     }, shakeDuration + motionDuration("--revert-hold", 3_000));
   }
 
-  /**
-   * Show a failed action with the code of its cause. When the action already gave a typed issue,
-   * that issue explains the failure, so a general sentence does not replace it.
-   */
   function showActionError(error: unknown, message: string, keepIssue: boolean): void {
     if (keepIssue && displayedIssue()) return;
     setLocalError({ message, reference: errorReference(error) });
@@ -286,6 +324,70 @@ export function AccountLogin(props: AccountLoginProps) {
     setLocalError(null);
     hideEmailError();
   }
+
+  function applyEmailSuggestion(value: string): void {
+    handleEmailInput(value);
+    emailInput?.focus();
+  }
+
+  async function openHumanCheck(url: string): Promise<void> {
+    if (pendingAction()) return;
+    if (props.embedHumanCheck) {
+      setHumanCheckFrameUrl(url);
+      return;
+    }
+    if (!props.onOpenHumanCheck) return;
+    setPendingAction("humanCheck");
+    setLocalError(null);
+    let passed = false;
+    try {
+      passed = await props.onOpenHumanCheck(url);
+    } catch (error) {
+      showActionError(error, t("account.login.humanCheckFailed"), false);
+    } finally {
+      setPendingAction(null);
+    }
+    if (passed) await sendAfterHumanCheck();
+  }
+
+  async function sendAfterHumanCheck(): Promise<void> {
+    setHumanCheckFrameUrl(null);
+    setIssueBlockedUntil(0);
+    setIssueVisible(false);
+    setLocalError(null);
+    flush();
+    if (props.state.status === "code_sent") await resendCode();
+    else await submitEmail();
+  }
+
+  const humanCheckPrompt = () => (
+    <Show when={humanCheckUrl()}>
+      {(url) => (
+        <div class="account-login-human-check">
+          <p class="account-login-hint">{t("account.login.humanCheckHint")}</p>
+          <Show
+            when={humanCheckFrameUrl() === url() ? url() : undefined}
+            fallback={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="account-login-human-check-action"
+                disabled={pendingAction() !== null}
+                onClick={() => void openHumanCheck(url())}
+              >
+                <Show when={pendingAction() === "humanCheck"} fallback={t("account.login.humanCheck")}>
+                  {t("account.login.humanCheckOpen")}
+                </Show>
+              </Button>
+            }
+          >
+            {(frameUrl) => <HumanCheckFrame url={frameUrl()} onPassed={() => void sendAfterHumanCheck()} />}
+          </Show>
+        </div>
+      )}
+    </Show>
+  );
 
   function handleCodeInput(value: string): void {
     setCode(value);
@@ -304,6 +406,7 @@ export function AccountLogin(props: AccountLoginProps) {
     }
     const normalizedEmail = normalizeEmailAddress(email());
     if (!normalizedEmail) return;
+    sentInviteCode = props.inviteField ? (inviteCode() ?? undefined) : undefined;
     const action: PendingAction = emailDeliveryUncertain() ? "check" : "send";
     setEmail(normalizedEmail);
     setIssueVisible(false);
@@ -330,7 +433,7 @@ export function AccountLogin(props: AccountLoginProps) {
     setLocalError(null);
     setPendingAction("verify");
     try {
-      await props.onVerifyEmailCode(props.state.challengeId, formatCode(normalizedCode));
+      await props.onVerifyEmailCode(props.state.challengeId, formatCode(normalizedCode), sentInviteCode);
     } catch (error) {
       showActionError(error, t("account.login.verifyFailed"), true);
     } finally {
@@ -396,7 +499,7 @@ export function AccountLogin(props: AccountLoginProps) {
   }
 
   return (
-    <main class="account-login-screen">
+    <main class="account-login-screen" ref={screen}>
       <div class="account-login-shell">
         <header class="account-login-brand-lockup">
           <AppLogo variant={props.variant} animation="blink" interactive class="account-login-logo" />
@@ -585,7 +688,6 @@ export function AccountLogin(props: AccountLoginProps) {
                       aria-describedby={emailErrorActive() ? "account-email-error" : undefined}
                       autofocus
                       onBlur={() => {
-                        // An empty field is not wrong yet: the user can move to the analytics box first.
                         const value = untrack(email);
                         const validationError = value.trim() ? validateEmail(value) : null;
                         if (validationError) showEmailError(validationError);
@@ -602,7 +704,20 @@ export function AccountLogin(props: AccountLoginProps) {
                       {presentedEmailError()}
                     </p>
                   </div>
-
+                  <Show when={emailSuggestion()}>
+                    {(suggestion) => (
+                      <Button
+                        type="button"
+                        class="account-login-suggestion"
+                        variant="ghost"
+                        size="sm"
+                        disabled={pendingAction() !== null}
+                        onClick={() => applyEmailSuggestion(suggestion())}
+                      >
+                        {t("account.login.emailSuggestion", { email: suggestion() })}
+                      </Button>
+                    )}
+                  </Show>
                   <Show when={formIssue()}>
                     {(issue) => (
                       <p class="account-login-error" role="alert">
@@ -619,6 +734,7 @@ export function AccountLogin(props: AccountLoginProps) {
                       </p>
                     )}
                   </Show>
+                  {humanCheckPrompt()}
 
                   <Button
                     variant="default"
@@ -634,14 +750,6 @@ export function AccountLogin(props: AccountLoginProps) {
                     </Show>
                   </Button>
                   {props.consent}
-                  <div class="account-login-footer">
-                    {/* The account is for sign-in only. A new user asks what leaves the computer. */}
-                    <p class="account-login-local-data">
-                      <Lock size={13} aria-hidden="true" />
-                      {t("account.login.localData")}
-                    </p>
-                    {props.notice}
-                  </div>
                 </form>
               }
             >
@@ -669,6 +777,9 @@ export function AccountLogin(props: AccountLoginProps) {
                     </p>
                   )}
                 </Show>
+                <Show when={!verified() && !displayedCodeError()}>
+                  <p class="account-login-hint">{t("account.login.spamHint")}</p>
+                </Show>
                 <Show when={formIssue()}>
                   {(issue) => (
                     <p class="account-login-error" role="alert">
@@ -685,6 +796,7 @@ export function AccountLogin(props: AccountLoginProps) {
                     </p>
                   )}
                 </Show>
+                {humanCheckPrompt()}
 
                 <Show when={!verified()}>
                   <Show when={codeNeedsReplacement()}>
@@ -699,7 +811,7 @@ export function AccountLogin(props: AccountLoginProps) {
                         when={resendBusy()}
                         fallback={
                           resendAvailableIn() > 0
-                            ? t("account.login.sendNewCodeIn", { time: formatTimer(resendAvailableIn()) })
+                            ? resendWaitLabel("account.login.sendNewCodeIn")
                             : t("account.login.sendNewCode")
                         }
                       >
@@ -735,7 +847,7 @@ export function AccountLogin(props: AccountLoginProps) {
                       >
                         <RefreshCw size={14} aria-hidden="true" />
                         {resendAvailableIn() > 0
-                          ? t("account.login.resendIn", { time: formatTimer(resendAvailableIn()) })
+                          ? resendWaitLabel("account.login.resendIn")
                           : t("account.login.resend")}
                       </Button>
                     </Show>
@@ -745,25 +857,40 @@ export function AccountLogin(props: AccountLoginProps) {
             </Show>
           </Show>
         </section>
-
-        <Show when={languageButtonShown() && props.onChangeLanguage && props.language}>
-          {(language) => (
-            <Button
-              type="button"
-              class="account-login-language"
-              variant="ghost"
-              size="sm"
-              lang={appLanguageOption(language()).lang}
-              title={t("account.language.change")}
-              data-cuelume-tap="navigate"
-              onClick={() => props.onChangeLanguage?.()}
-            >
-              <Globe2 size={14} aria-hidden="true" />
-              {appLanguageOption(language()).label}
-            </Button>
-          )}
-        </Show>
       </div>
+
+      <Show when={languageButtonShown() && props.onChangeLanguage && props.language}>
+        {(language) => (
+          <Button
+            type="button"
+            class="account-login-language"
+            variant="ghost"
+            size="sm"
+            lang={appLanguageOption(language()).lang}
+            title={t("account.language.change")}
+            data-cuelume-tap="navigate"
+            onClick={() => props.onChangeLanguage?.()}
+          >
+            <Globe2 size={14} aria-hidden="true" />
+            {appLanguageOption(language()).label}
+          </Button>
+        )}
+      </Show>
+      <footer class="account-login-page-footer" data-shown={emailFormShown() ? "true" : undefined}>
+        <div class="account-login-page-footer-start">
+          <Show when={props.inviteField}>
+            <InviteCorner code={inviteCode()} onChange={setInviteCode} onAdded={celebrate} />
+          </Show>
+        </div>
+        <div class="account-login-legal">
+          <p class="account-login-local-data">
+            <Lock size={14} aria-hidden="true" />
+            {t("account.login.localData")}
+          </p>
+          {props.notice}
+        </div>
+      </footer>
+      <For each={bursts()}>{(burst) => <Confetti origin={burst.origin} />}</For>
     </main>
   );
 }

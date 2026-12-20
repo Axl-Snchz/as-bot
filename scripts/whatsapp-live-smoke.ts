@@ -1,16 +1,3 @@
-// A live check of the WhatsApp client against WhatsApp's real servers. It needs the network.
-//
-// Stage 1 (always): a new device opens a socket with OpenBot's Signal code and the vendored Baileys,
-// and WhatsApp sends a QR code. That proves the Noise handshake, X25519 and the check of WhatsApp's
-// server certificate (XEdDSA) against the real servers. No phone is needed and nothing is linked.
-//
-// Stage 2 (manual, with `--link <peer number>`): the QR code shows in the terminal; scan it with a test
-// phone (WhatsApp → Linked devices). The script then waits for a message from the peer phone, answers
-// it, sends an image, closes and opens the session again from its store, and waits for one more
-// message, which proves that the Signal sessions survive a restart. Use test numbers only.
-//
-// `bun scripts/whatsapp-live-smoke.ts [--link 48600100200]`
-// Writes .openbot-build/whatsapp-live-smoke/report.json. The store is deleted at the end.
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -72,6 +59,7 @@ try {
   handle.session.start();
   const qr = await waitFor<string>((done) => handle.session.onQr(done), "a QR code from WhatsApp", 60_000);
   report.stages.handshake = { qr: qr.length > 20 };
+  assert.ok(report.stages.handshake.qr, "WhatsApp returned an incomplete QR code.");
   logger.info("Stage 1 passed: WhatsApp sent a QR code.");
 
   if (peer) {
@@ -126,7 +114,6 @@ try {
     report.stages.logout = true;
   }
   report.passed = true;
-  assert.ok(report.passed);
 } finally {
   for (const storeId of ["live"]) {
     const open = runtime.get(storeId);

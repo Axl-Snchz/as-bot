@@ -1,5 +1,6 @@
 import type {
   AgentEvent,
+  AgentTask,
   AgentTasksSnapshot,
   ConversationMessage,
   ConversationSnapshot,
@@ -10,33 +11,68 @@ import { type QueryScope, queryKeys } from "./query-keys";
 
 type TaskDelta = Extract<AgentEvent, { type: "agent-task-conversation-delta" }>;
 
-/** The conversation with the streamed text of one delta. An older delta changes nothing. */
-function withTaskDelta(conversation: ConversationSnapshot, delta: TaskDelta): ConversationSnapshot {
-  if (delta.revision <= conversation.revision) return conversation;
-  const index = conversation.messages.findIndex((message) => message.id === delta.messageId);
-  const messages =
-    index < 0
-      ? [
-          ...conversation.messages,
-          {
-            id: delta.messageId,
-            turnId: delta.turnId,
-            author: "assistant" as const,
-            text: delta.delta,
-            createdAt: delta.createdAt,
-            status: "streaming" as const,
-          },
-        ]
-      : conversation.messages.map((message, at) =>
-          at === index ? { ...message, text: message.text + delta.delta, status: "streaming" as const } : message,
-        );
-  return { ...conversation, revision: delta.revision, messages };
+function withTaskDeltas(conversation: ConversationSnapshot, deltas: readonly TaskDelta[]): ConversationSnapshot {
+  let { revision, messages } = conversation;
+  for (const delta of deltas) {
+    if (delta.revision <= revision) continue;
+    revision = delta.revision;
+    if (messages === conversation.messages) messages = messages.slice();
+    const index = messages.findIndex((message) => message.id === delta.messageId);
+    const previous = messages[index];
+    if (previous) {
+      messages[index] = {
+        ...previous,
+        text: previous.text + delta.delta,
+        status: "streaming",
+        ...(delta.itemType !== undefined && previous.itemType === undefined ? { itemType: delta.itemType } : {}),
+      };
+    } else {
+      messages.push({
+        id: delta.messageId,
+        turnId: delta.turnId,
+        author: "assistant",
+        text: delta.delta,
+        createdAt: delta.createdAt,
+        status: "streaming",
+        ...(delta.itemType === undefined ? {} : { itemType: delta.itemType }),
+      });
+    }
+  }
+  return messages === conversation.messages ? conversation : { ...conversation, revision, messages };
 }
 
-/**
- * The list of an event, with the branch link of each task that the stored list has. The
- * `agent-tasks-v1` events carry no link, and a link does not change.
- */
+interface PendingTaskDeltas {
+  queryClient: QueryClient;
+  queryKey: ReturnType<typeof queryKeys.agentTaskConversation>;
+  deltas: TaskDelta[];
+}
+
+const pendingTaskDeltas = new Map<string, PendingTaskDeltas>();
+let taskDeltaFlushWaits = false;
+
+function flushTaskDeltas(): void {
+  taskDeltaFlushWaits = false;
+  const pending = [...pendingTaskDeltas.values()];
+  pendingTaskDeltas.clear();
+  for (const { queryClient, queryKey, deltas } of pending) {
+    queryClient.setQueryData<ConversationSnapshot>(queryKey, (stored) => stored && withTaskDeltas(stored, deltas));
+  }
+}
+
+function queueTaskDelta(queryClient: QueryClient, scope: QueryScope, serverId: string, delta: TaskDelta): void {
+  const queryKey = queryKeys.agentTaskConversation(scope, serverId, delta.taskId);
+  const id = JSON.stringify(queryKey);
+  const pending = pendingTaskDeltas.get(id);
+  if (pending && pending.queryClient === queryClient) pending.deltas.push(delta);
+  else {
+    if (pending) flushTaskDeltas();
+    pendingTaskDeltas.set(id, { queryClient, queryKey, deltas: [delta] });
+  }
+  if (taskDeltaFlushWaits) return;
+  taskDeltaFlushWaits = true;
+  requestAnimationFrame(flushTaskDeltas);
+}
+
 function withStoredBranches(snapshot: AgentTasksSnapshot, stored: AgentTasksSnapshot | undefined): AgentTasksSnapshot {
   if (!stored?.tasks.some((task) => task.branch)) return snapshot;
   const links = new Map(stored.tasks.flatMap((task) => (task.branch ? [[task.id, task.branch] as const] : [])));
@@ -49,53 +85,94 @@ function withStoredBranches(snapshot: AgentTasksSnapshot, stored: AgentTasksSnap
   };
 }
 
-/** What a thread's unread count can follow: the threads, their states and their last saved changes. */
+function reviewKey(snapshot: AgentTasksSnapshot | undefined): string {
+  return (snapshot?.tasks ?? [])
+    .filter((task) => task.state === "idle" && task.outcome !== null)
+    .map((task) => `${task.id}:${task.outcome}`)
+    .join("|");
+}
+
 function unreadKey(snapshot: AgentTasksSnapshot): string {
   return snapshot.tasks.map((task) => `${task.id}:${task.state}:${task.outcome}:${task.updatedAt}`).join("|");
 }
 
-/**
- * Writes one task event of `agent-tasks-v1` into the cached reads, as the desktop Tasks page does: the
- * whole task list of one agent, the whole conversation of one task, or streamed text of it.
- */
+const THREAD_UNREAD_REFRESH_MS = 1_500;
+const threadUnreadRefreshes = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function refreshThreadUnread(queryClient: QueryClient, scope: QueryScope, serverId: string): void {
+  const queryKey = queryKeys.agentThreadUnread(scope, serverId);
+  const id = JSON.stringify(queryKey);
+  if (threadUnreadRefreshes.has(id)) return;
+  const refresh = () => {
+    if (queryClient.isFetching({ queryKey, exact: true }) > 0) {
+      threadUnreadRefreshes.set(id, setTimeout(refresh, THREAD_UNREAD_REFRESH_MS));
+      return;
+    }
+    threadUnreadRefreshes.delete(id);
+    void queryClient.invalidateQueries({ queryKey, exact: true });
+  };
+  threadUnreadRefreshes.set(id, setTimeout(refresh, THREAD_UNREAD_REFRESH_MS));
+}
+
 export function applyTaskEvent(
   queryClient: QueryClient,
   scope: QueryScope,
   serverId: string,
   event: AgentEvent | TeamRealtimeEvent,
 ): void {
+  if (event.type === "agent-thread-reads-changed") {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.agentThreadReads(scope, serverId, event.agentId) });
+    refreshThreadUnread(queryClient, scope, serverId);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.attentionQueue(scope, serverId), exact: true });
+    return;
+  }
+  if (event.type === "browser-takeover-resolved") {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.attentionQueue(scope, serverId), exact: true });
+    return;
+  }
   if (event.type === "agent-tasks-changed") {
     const key = queryKeys.agentTasks(scope, serverId, event.snapshot.agentId);
     const stored = queryClient.getQueryData<AgentTasksSnapshot>(key);
     queryClient.setQueryData(key, withStoredBranches(event.snapshot, stored));
-    // The event carries no branch link. A task that the list did not have can be a branch from
-    // another device, so the list loads again with the links.
+    if (!stored || reviewKey(stored) !== reviewKey(event.snapshot))
+      void queryClient.invalidateQueries({ queryKey: queryKeys.attentionQueue(scope, serverId), exact: true });
     if (stored && event.snapshot.tasks.some((task) => !stored.tasks.some((entry) => entry.id === task.id)))
       void queryClient.invalidateQueries({ queryKey: key, exact: true });
-    // A new answer in a thread, or a thread that starts or goes, changes what is unread. The host
-    // sends no event when a read mark moves, so the marks load again with the list. Each progress
-    // line sends a list too, and changes no count: as on the desktop, only a change of a thread, its
-    // state, its outcome or its last saved change reads the marks again.
-    if (!stored || unreadKey(stored) !== unreadKey(event.snapshot))
+    if (!stored || unreadKey(stored) !== unreadKey(event.snapshot)) {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.agentThreadReads(scope, serverId, event.snapshot.agentId),
       });
+      refreshThreadUnread(queryClient, scope, serverId);
+    }
   } else if (event.type === "agent-task-conversation") {
-    // A delta raises the revision, so an older snapshot loses.
+    if (pendingTaskDeltas.size) flushTaskDeltas();
     queryClient.setQueryData<ConversationSnapshot>(
       queryKeys.agentTaskConversation(scope, serverId, event.taskId),
       (stored) => (stored && event.snapshot.revision < stored.revision ? stored : event.snapshot),
     );
   } else if (event.type === "agent-task-conversation-delta") {
-    // A task that did not load its conversation reads it whole when it opens.
-    queryClient.setQueryData<ConversationSnapshot>(
-      queryKeys.agentTaskConversation(scope, serverId, event.taskId),
-      (stored) => stored && withTaskDelta(stored, event),
-    );
+    queueTaskDelta(queryClient, scope, serverId, event);
   }
 }
 
-/** True when `threadId` is the thread of a task of the agent that the phone has read. */
+export async function loadNewestTaskConversation(
+  queryClient: QueryClient,
+  queryKey: ReturnType<typeof queryKeys.agentTaskConversation>,
+  load: () => Promise<ConversationSnapshot>,
+): Promise<ConversationSnapshot> {
+  const fetched = await load();
+  const stored = queryClient.getQueryData<ConversationSnapshot>(queryKey);
+  return stored && stored.revision > fetched.revision ? stored : fetched;
+}
+
+export function addStartedTask(queryClient: QueryClient, scope: QueryScope, serverId: string, task: AgentTask): void {
+  queryClient.setQueryData<AgentTasksSnapshot>(queryKeys.agentTasks(scope, serverId, task.agentId), (stored) =>
+    stored && !stored.tasks.some((entry) => entry.id === task.id)
+      ? { ...stored, tasks: [task, ...stored.tasks] }
+      : stored,
+  );
+}
+
 export function taskThreadCheck(
   queryClient: QueryClient,
   scope: QueryScope,
@@ -107,13 +184,20 @@ export function taskThreadCheck(
       ?.tasks.some((task) => task.threadId === threadId) ?? false;
 }
 
-/**
- * The event as the agent's own chat sees it. A task turn runs on the task's own thread, and the host
- * sends its turn, question, approval and takeover events with that thread, so the chat would show
- * the task's work, or a question it cannot show, as its own. A task that the phone has not read is
- * not known here; its next list event removes its turn from the chat (see `reduceAgentActivity`).
- * `turn-completed` always passes, so an activity that a task turn set before its list arrived ends.
- */
+export function taskTurnThread(
+  queryClient: QueryClient,
+  scope: QueryScope,
+  serverId: string,
+  agentId: string,
+  turnId: string,
+): string | null {
+  return (
+    queryClient
+      .getQueryData<AgentTasksSnapshot>(queryKeys.agentTasks(scope, serverId, agentId))
+      ?.tasks.find((task) => task.activeTurnId === turnId)?.threadId ?? null
+  );
+}
+
 export function withoutTaskTurns(
   queryClient: QueryClient,
   scope: QueryScope,
@@ -155,10 +239,6 @@ export function withoutTaskTurns(
   }
 }
 
-/**
- * The cached messages of the task that runs on `threadId`, or undefined when the thread is not a
- * task the phone knows. A progress line of a task turn goes after the newest thought of the task.
- */
 export function taskThreadMessages(
   queryClient: QueryClient,
   scope: QueryScope,

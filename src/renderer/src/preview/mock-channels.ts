@@ -26,12 +26,12 @@ import {
   CONTEXT_RESET_ITEM_TYPE,
   channelRoutingConversationEventItemType,
   isContextResetMarker,
+  withBrowserMember,
 } from "@openbot/contracts/ipc";
 import { markdownPreviewText } from "@openbot/contracts/markdown-preview-text";
 import { sourceText } from "@openbot/i18n/source";
 import { avatarImageDataUrl } from "@openbot/ui/avatar-image";
 
-/** A save keeps the picture, as the host does: the draft carries the icon only when it changes. */
 function storedPicture(channel: Channel | undefined): Pick<Channel, "icon" | "imageUrl"> {
   return {
     ...(channel?.icon === undefined ? {} : { icon: channel.icon }),
@@ -39,7 +39,10 @@ function storedPicture(channel: Channel | undefined): Pick<Channel, "icon" | "im
   };
 }
 
-/** A channel that exists when the preview starts, with its history. */
+function storedBrowser(channel: Channel | undefined): Pick<Channel, "browser"> {
+  return channel?.browser === undefined ? {} : { browser: channel.browser };
+}
+
 export interface MockChannelSeed {
   channel: Channel;
   messages: ChannelMessage[];
@@ -92,12 +95,13 @@ export function createMockChannels(
     channelCommand: async (input: ChannelCommand): Promise<Channel> => {
       const receipt = receipts.get(input.operationId);
       if (receipt) return structuredClone(receipt);
-      let channel =
+      let channel: Channel =
         input.type === "save"
           ? {
+              retryRule: channels.get(input.channelId)?.retryRule ?? "wait",
               ...storedPicture(channels.get(input.channelId)),
-              // A draft without `isolated` keeps the stored value, as the service does.
               ...(channels.get(input.channelId)?.isolated ? { isolated: true } : {}),
+              ...storedBrowser(channels.get(input.channelId)),
               ...input.draft,
               id: input.channelId,
               revision: channels.get(input.channelId)?.revision ?? 0,
@@ -105,13 +109,30 @@ export function createMockChannels(
               createdAt: channels.get(input.channelId)?.createdAt ?? new Date().toISOString(),
             }
           : requireChannel(input.channelId);
-      channel = { ...channel, revision: channel.revision + 1 };
+      if (input.type === "archive" && (tasks.get(input.channelId) ?? []).some((task) => task.state === "running"))
+        throw new Error(sourceText("error.backend.channelArchiveRunning"));
+      channel = withBrowserMember({ ...channel, revision: channel.revision + 1 });
       if (input.type === "archive" || input.type === "restore") channel.archived = input.type === "archive";
       const work = tasks.get(channel.id) ?? [];
       if (input.type === "archive")
         for (const task of work) {
           if (task.state !== "completed" && task.state !== "cancelled") task.state = "paused";
         }
+      if (input.type === "set-retry") channel.retryRule = input.rule;
+      for (const task of work) {
+        if (task.state !== "waiting" || task.retry?.at == null) continue;
+        const retryNow = input.type === "retry-now";
+        if (
+          retryNow || input.type === "pause-retry"
+            ? task.id === input.taskId && task.revision === input.revision
+            : input.type === "set-retry" && input.rule === "wait"
+        ) {
+          task.retry = retryNow ? { ...task.retry, at: null } : undefined;
+          task.state = retryNow ? "queued" : "paused";
+          task.error = retryNow ? null : sourceText("error.backend.channelTaskStopped");
+          task.revision += 1;
+        }
+      }
       if (input.type === "cancel") {
         const task = work.find((item) => item.id === input.taskId);
         if (!task) throw new Error("Channel task not found.");
@@ -125,6 +146,7 @@ export function createMockChannels(
       if (input.type === "stop" || input.type === "resume" || input.type === "reassign") {
         const task = work.find((item) => item.id === input.taskId);
         if (!task) throw new Error("Channel task not found.");
+        task.retry = undefined;
         task.state = input.type === "stop" ? "paused" : "queued";
         task.revision += 1;
         if (input.type === "reassign") task.ownerAgentId = input.recipientAgentId;
@@ -133,11 +155,6 @@ export function createMockChannels(
         const list = messages.get(channel.id) ?? [];
         const id = crypto.randomUUID();
         const taskId = crypto.randomUUID();
-        // The real service routes a request with no recipient through the lead's model and posts the
-        // choice as a channel message. It skips both when the answer is already known: a named
-        // recipient, or a channel with one member. The preview has no model, so it keeps assigning
-        // the lead, but it reproduces which requests get a visible dispatch row and which do not.
-        // As in the real service, each member that the message opens with gets a task of its own.
         const address = leadingAddress(input.text);
         const recipients = [
           ...new Set([
@@ -206,7 +223,6 @@ export function createMockChannels(
         });
         if (routed && channel.leadAgentId) {
           const dispatchId = crypto.randomUUID();
-          // The name is resolved from the agent roster by the timeline, so the id stands in for it.
           list.push({
             id: dispatchId,
             channelId: channel.id,
@@ -273,6 +289,10 @@ export function createMockChannels(
     },
     compactChannelContext: async (channelId: string): Promise<void> => {
       requireChannel(channelId);
+    },
+    channelCompactAvailability: async (channelId: string): Promise<{ available: boolean }> => {
+      requireChannel(channelId);
+      return { available: true };
     },
     deleteChannelHistory: async (channelId: string): Promise<void> => {
       const channel = requireChannel(channelId);
@@ -427,7 +447,6 @@ export function createMockChannels(
   };
 }
 
-/** One fire an hour from now is enough for the preview: nothing here evaluates a schedule. */
 function nextTrigger(routineId: string, schedule: RoutineSchedule, now: string): RoutineTrigger {
   return {
     id: crypto.randomUUID(),
